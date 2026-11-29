@@ -290,7 +290,7 @@ impl UnixSpeech {
                 .map(|p| p.join("espeak-ng"))
                 .find(|p| p.is_file())
                 .and_then(|p| p.canonicalize().ok())
-                .ok_or("Read out loud on Linux requires espeak-ng; install it with your distribution's package manager")?;
+                .ok_or("Speaking on Linux requires espeak-ng; install it with your distribution's package manager")?;
             (Engine::EspeakNg, program)
         };
         Ok(Self { engine, program, voices: None, synthesis: None, sink: None, stream: None, failure: Default::default(), paused: false })

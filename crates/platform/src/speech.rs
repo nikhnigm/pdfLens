@@ -169,7 +169,7 @@ impl Player {
     /// An injected backend is one-shot and must never be replaced by a native audio service.
     fn send(&mut self, mut request: Request) -> Result<(), String> {
         if !self.available {
-            return Err("Read out loud requires Windows, macOS or Linux with local speech voices".into());
+            return Err("Speaking requires Windows, macOS or Linux with local speech voices".into());
         }
         for _ in 0..2 {
             if self.sender.is_none() {
@@ -196,7 +196,7 @@ impl Player {
             }
             match self.sender.as_ref().ok_or("speech worker is unavailable")?.try_send(request) {
                 Ok(()) => return Ok(()),
-                Err(mpsc::TrySendError::Full(_)) => return Err("speech is busy; retry after checking read_aloud_status".into()),
+                Err(mpsc::TrySendError::Full(_)) => return Err("speech is busy; retry once the current speech ends".into()),
                 Err(mpsc::TrySendError::Disconnected(returned)) => {
                     if matches!(&self.backend, BackendSource::Injected(_)) {
                         return Err("the injected speech backend has stopped; supply a new backend".into());
@@ -206,7 +206,7 @@ impl Player {
                 }
             }
         }
-        Err("speech worker has stopped; retry after checking read_aloud_status".into())
+        Err("speech worker has stopped; retry once the current speech ends".into())
     }
 
     /// Queue installed-voice discovery; results and errors are published through `status`.
@@ -425,7 +425,7 @@ fn native_backend() -> Result<Box<dyn Backend>, String> {
 /// Return an explicit unsupported-platform error without initializing audio.
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn native_backend() -> Result<Box<dyn Backend>, String> {
-    Err("Read out loud requires Windows, macOS or Linux with local speech voices; FreeBSD and web playback are not supported yet".into())
+    Err("Speaking requires Windows, macOS or Linux with local speech voices; FreeBSD and web playback are not supported yet".into())
 }
 
 #[cfg(test)]
