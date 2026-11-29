@@ -33,6 +33,7 @@ mod model3d;
 mod model_render;
 mod print_colour;
 mod printing;
+mod pronounce;
 mod reading;
 mod redact;
 mod signing;
@@ -105,6 +106,8 @@ pub struct Automation {
     next_ocr_review: u64,
     /// What object_copy copied, for object_paste into any open document.
     objects_clipboard: Option<pdfcraft_engine::ObjectClipboard>,
+    /// Speaks for `pronounce`; idle (no worker, no audio) until the first call.
+    speech: pdfcraft_platform::speech::Player,
 }
 
 impl Default for Automation {
@@ -126,7 +129,14 @@ impl Automation {
             ocr_reviews: HashMap::new(),
             next_ocr_review: 0,
             objects_clipboard: None,
+            speech: pdfcraft_platform::speech::Player::new(),
         }
+    }
+
+    /// Speak through `player` instead of the system's voices (tests use a silent stand-in).
+    pub fn with_speech_player(mut self, player: pdfcraft_platform::speech::Player) -> Self {
+        self.speech = player;
+        self
     }
 
     /// Confine every path the tools read or write to `root` (relative paths resolve inside it).
