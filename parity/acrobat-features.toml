@@ -10460,3 +10460,15 @@ commands = []
 tools = []
 evidence = []
 notes = ""
+
+[[feature]]
+id = "misc.pronounce"
+title = "Pronounce the defined word"
+area = "N"
+tier = "P3"
+milestone = "none"
+status = "shipped"
+commands = ["ai.define"]
+tools = ["pronounce", "pronounce_voices", "ai_define"]
+evidence = ["crates/automation/tests/it/pronounce.rs::pronounce_says_the_text_once", "crates/automation/tests/it/pronounce.rs::pronounce_passes_the_chosen_voice", "crates/automation/tests/it/pronounce.rs::ai_define_returns_the_respelling", "crates/ai/src/respelling.rs::a_broken_respelling_is_dropped_not_the_meaning", "crates/ui-egui/tests/it/define.rs::clicking_the_speaker_says_the_word_once", "crates/ui-egui/tests/it/define.rs::the_speaker_is_disabled_while_speaking", "crates/ui-egui/tests/it/define.rs::the_respelling_shows_under_the_word", "crates/ui-egui/tests/it/define.rs::closing_the_card_stops_pronouncing", "crates/ui-egui/tests/it/define.rs::ai_preferences_offer_the_pronunciation_voice"]
+notes = "PdfLens addition, not an Acrobat feature. The Define card's speaker says the selected word once in a voice installed on the computer (WinRT on Windows, say on macOS, espeak-ng on Linux; none bundled, nothing sent over the network), and the AI answer adds a respelling shown under the word (syllables split by a middle dot, stressed one bold). Preferences > AI chooses the Pronunciation voice (Automatic or an installed one, which sets the accent). Not on FreeBSD or the web build. Not yet: speaking the respelling, a voice menu on the card."
