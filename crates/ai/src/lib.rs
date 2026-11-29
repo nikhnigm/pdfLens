@@ -12,6 +12,7 @@ pub mod error;
 pub mod models;
 pub mod prompt;
 pub mod provider;
+pub mod respelling;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod run;
 
@@ -22,5 +23,6 @@ pub use error::AiError;
 pub use models::{CODEX_MODELS_CACHE, ModelChoice, claude_models, codex_home, codex_models, codex_models_from_cache, codex_models_in};
 pub use prompt::{Request, prompt, split_command_line, tidy_answer};
 pub use provider::{Invocation, ProviderConfig, ProviderKind, TIMEOUT, invocation};
+pub use respelling::{Answer, Respelling, parse_answer, parse_respelling};
 #[cfg(not(target_arch = "wasm32"))]
 pub use run::run;
