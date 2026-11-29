@@ -28,11 +28,14 @@ pub struct AiPrefs {
     pub language: String,
     /// Whether the user has seen [`NOTICE`] after turning Define on.
     pub notice_shown: bool,
+    /// The installed voice Pronounce speaks in, by id; `None` is Automatic (a voice for the
+    /// answer language, else the system's).
+    pub voice: Option<String>,
 }
 
 impl Default for AiPrefs {
     fn default() -> Self {
-        Self { enabled: false, provider: ProviderConfig::default(), language: DEFAULT_LANGUAGE.into(), notice_shown: false }
+        Self { enabled: false, provider: ProviderConfig::default(), language: DEFAULT_LANGUAGE.into(), notice_shown: false, voice: None }
     }
 }
 
@@ -57,6 +60,7 @@ impl AiPrefs {
             "custom": p.custom,
             "language": self.language,
             "notice_shown": self.notice_shown,
+            "voice": self.voice,
         })
     }
 
@@ -73,6 +77,7 @@ impl AiPrefs {
         if let Some(language) = text("language").filter(|l| !l.trim().is_empty()) {
             prefs.language = language;
         }
+        prefs.voice = text("voice").filter(|v| !v.trim().is_empty());
         // An unknown provider keeps the default provider whole, not its model with another kind.
         if let Some(kind) = v["provider"].as_str().and_then(ProviderKind::from_id) {
             prefs.provider.kind = kind;

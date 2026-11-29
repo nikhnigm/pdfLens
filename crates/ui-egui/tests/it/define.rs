@@ -27,6 +27,7 @@ fn ai_prefs_round_trip() {
         },
         language: "Hindi".into(),
         notice_shown: true,
+        voice: Some("hazel".into()),
     };
     let json = app.persist();
     let mut back = PdfCraftApp::new();
@@ -37,7 +38,7 @@ fn ai_prefs_round_trip() {
 #[test]
 fn ai_prefs_ignore_damaged_values() {
     let mut app = PdfCraftApp::new();
-    app.restore(r#"{"ai":{"enabled":"yes","provider":"gemini","language":7}}"#);
+    app.restore(r#"{"ai":{"enabled":"yes","provider":"gemini","language":7,"voice":5}}"#);
     assert_eq!(app.ai, AiPrefs::default());
 }
 
@@ -405,4 +406,82 @@ fn an_unlisted_saved_model_shows_in_the_text_field() {
     h.run_steps(6);
     assert_eq!(h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Model").value().as_deref(), Some("Other…"));
     assert_eq!(h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Model name").value().as_deref(), Some("my-model"));
+}
+
+/// What the stand-in speech backend was asked to say, with the voice it was asked for.
+type Said = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
+
+/// A silent speech backend with three voices. `hold` keeps it "speaking" until released.
+struct FakeSpeech {
+    said: Said,
+    hold: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl pdfcraft_platform::speech::Backend for FakeSpeech {
+    fn voices(&mut self) -> Result<Vec<pdfcraft_platform::speech::Voice>, String> {
+        let v = |id: &str, language: &str| pdfcraft_platform::speech::Voice { id: id.into(), name: id.into(), language: language.into() };
+        Ok(vec![v("david", "en-US"), v("hazel", "en-GB"), v("kalpana", "hi-IN")])
+    }
+    fn start(&mut self, text: &str, options: &pdfcraft_platform::speech::Options) -> Result<(), String> {
+        self.said.lock().unwrap().push((text.into(), options.voice.clone()));
+        Ok(())
+    }
+    fn pause(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn resume(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn stop(&mut self) -> Result<(), String> {
+        self.hold.store(false, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+    fn finished(&mut self) -> Result<bool, String> {
+        Ok(!self.hold.load(std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+/// Gives `h` the stand-in speech backend; returns what it says and the hold switch.
+fn fake_speech(h: &mut Harness<'static, PdfCraftApp>, hold: bool) -> (Said, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let said = Said::default();
+    let held = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(hold));
+    h.state_mut().set_speech_backend(Box::new(FakeSpeech { said: said.clone(), hold: held.clone() }));
+    (said, held)
+}
+
+/// Preferences ▸ AI: the voice Pronounce speaks in, a sample of it, and where to get more.
+#[test]
+fn ai_preferences_offer_the_pronunciation_voice() {
+    let mut h = harness(false);
+    let (said, _) = fake_speech(&mut h, false);
+    assert!(h.state_mut().execute("ai.define"));
+    h.state_mut().ai.enabled = true;
+    h.state_mut().ai.notice_shown = true;
+    h.run_steps(3);
+    crate::support::wait_until(&mut h, "the voices", |app| app.pronounce_voices().len() == 3);
+    h.run_steps(2);
+    assert!(h.query_by_label("Pronunciation voice").is_some(), "the row");
+    let voice = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Pronunciation voice");
+    assert_eq!(voice.value().as_deref(), Some("Automatic"), "Automatic by default");
+    h.get_by_label("Play sample").click();
+    crate::support::wait_until(&mut h, "the sample", |_| !said.lock().unwrap().is_empty());
+    assert_eq!(said.lock().unwrap()[0], ("Pronunciation".to_owned(), Some("david".to_owned())), "English answers: an English voice");
+}
+
+/// A chosen voice that has since been uninstalled: Automatic speaks, and Preferences says so.
+#[test]
+fn a_missing_saved_voice_is_noted_in_preferences() {
+    let mut h = harness(false);
+    let (said, _) = fake_speech(&mut h, false);
+    assert!(h.state_mut().execute("ai.define"));
+    h.state_mut().ai.enabled = true;
+    h.state_mut().ai.notice_shown = true;
+    h.state_mut().ai.voice = Some("rishi".into());
+    h.run_steps(3);
+    crate::support::wait_until(&mut h, "the voices", |app| app.pronounce_voices().len() == 3);
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("no longer installed").is_some(), "the note");
+    h.get_by_label("Play sample").click();
+    crate::support::wait_until(&mut h, "the sample", |_| !said.lock().unwrap().is_empty());
+    assert_eq!(said.lock().unwrap()[0].1.as_deref(), Some("david"));
 }

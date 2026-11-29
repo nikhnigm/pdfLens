@@ -988,6 +988,7 @@ fn card_ai(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &mut PrefS
         field(ui, ctx, tl!("Program"), &mut app.ai.provider.program, tl!("Leave empty to find it on PATH"));
     }
     field(ui, ctx, tl!("Answer language"), &mut app.ai.language, "English");
+    ai_voice_rows(ui, app, ctx, t);
     let saved = app.ai_cache.len();
     ui.horizontal(|ui| {
         ui.add_space(AI_LABEL_WIDTH);
@@ -1003,6 +1004,60 @@ fn card_ai(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &mut PrefS
         };
         ctx.label(ui, &count, theme::regular(13.0), t.text_muted);
     });
+}
+
+/// Preferences ▸ AI: the voice Pronounce speaks in (Automatic or an installed voice, which is
+/// the accent), a sample of it, where to get more, and a note when the chosen one is gone.
+fn ai_voice_rows(ui: &mut egui::Ui, app: &mut PdfCraftApp, ctx: &mut PrefSearchContext, t: &Tokens) {
+    use crate::pronounce::voice_label;
+    app.pronouncer.want_voices();
+    let voices = app.pronouncer.voices();
+    let (speak_in, missing) = app.pronunciation_voice();
+    let chosen = app.ai.voice.as_deref().filter(|_| !missing).and_then(|id| voices.iter().find(|v| v.id == id));
+    let selected = chosen.map_or_else(|| tl!("Automatic").to_owned(), voice_label);
+    ai_row(ui, ctx, tl!("Pronunciation voice"), t, |ui, label| {
+        let width = ui.available_width().min(320.0);
+        let combo = craft_ui::ComboBox::from_id_salt("ai-voice").selected_text(selected).width(width).show_ui(ui, |ui| {
+            if ui.selectable_label(chosen.is_none(), tl!("Automatic")).clicked() {
+                app.ai.voice = None;
+                ui.close();
+            }
+            for voice in &voices {
+                if ui.selectable_label(chosen.is_some_and(|c| c.id == voice.id), voice_label(voice)).clicked() {
+                    app.ai.voice = Some(voice.id.clone());
+                    ui.close();
+                }
+            }
+        });
+        combo.response.labelled_by(label);
+    });
+    let busy = app.pronouncer.busy();
+    ui.horizontal(|ui| {
+        ui.add_space(AI_LABEL_WIDTH);
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let sample = ui.add_enabled_ui(!busy, |ui| widgets::pill_button(ui, tl!("Play sample"), false)).inner;
+        if sample.clicked()
+            && let Err(e) = app.pronouncer.say("Pronunciation", speak_in)
+        {
+            app.notify(format!("{}{e}", tl!("Couldn't pronounce: ")));
+        }
+        if let Some(url) = crate::pronounce::more_voices_url()
+            && ui.link(tl!("Get more voices…")).clicked()
+        {
+            app.open_url(url);
+        }
+    });
+    if missing {
+        ui.horizontal(|ui| {
+            ui.add_space(AI_LABEL_WIDTH);
+            ctx.label(ui, tl!("The chosen voice is no longer installed; using Automatic."), theme::regular(12.0), t.text_muted);
+        });
+    }
+    if busy || voices.is_empty() {
+        // The sample ends, or the voice list arrives, on the speech worker.
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    ui.add_space(AI_ROW_GAP);
 }
 
 /// Preferences ▸ AI: the label column, the gap between rows and the controls' height.

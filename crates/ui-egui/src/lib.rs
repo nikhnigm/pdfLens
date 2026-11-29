@@ -92,6 +92,7 @@ use theme::{ThemeKind, ThemePreference};
 pub use workflows::ocr_verify::{OcrVerify, Phase};
 
 mod ai_define;
+mod pronounce;
 pub use ai_define::{AiPrefs, DefinePopup, DefineState};
 mod app;
 mod frame_guard;
@@ -852,6 +853,8 @@ pub struct PdfCraftApp {
     pub codex_models: Option<Vec<pdfcraft_ai::ModelChoice>>,
     /// The Define popup, while it is open.
     pub define_popup: Option<DefinePopup>,
+    /// Speaks the defined word (Pronounce), apart from anything else that speaks.
+    pub(crate) pronouncer: pronounce::Pronouncer,
     /// Where the user last dragged the Define popup; later lookups open there.
     pub define_pos: Option<egui::Pos2>,
     /// Preferences opens scrolled to its AI section (the Define card's settings button).

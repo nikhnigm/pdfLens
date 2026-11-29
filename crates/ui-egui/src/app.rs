@@ -354,6 +354,7 @@ impl PdfCraftApp {
             ai_cache: Default::default(),
             codex_models: None,
             define_popup: None,
+            pronouncer: Default::default(),
             define_pos: None,
             prefs_show_ai: false,
             redact_pages_draft: RedactPagesDraft::default(),
