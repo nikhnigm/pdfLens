@@ -2,7 +2,7 @@
 
 use egui::{Key, Modifiers, pos2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use pdfcraft_ai::{ProviderConfig, ProviderKind};
 use pdfcraft_ui_egui::{AiPrefs, DefineState, Dialog, PdfCraftApp};
 
@@ -415,10 +415,15 @@ type Said = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
 struct FakeSpeech {
     said: Said,
     hold: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Fails every request the way a system without a speech engine does.
+    broken: bool,
 }
 
 impl pdfcraft_platform::speech::Backend for FakeSpeech {
     fn voices(&mut self) -> Result<Vec<pdfcraft_platform::speech::Voice>, String> {
+        if self.broken {
+            return Err("no speech engine is installed".into());
+        }
         let v = |id: &str, language: &str| pdfcraft_platform::speech::Voice { id: id.into(), name: id.into(), language: language.into() };
         Ok(vec![v("david", "en-US"), v("hazel", "en-GB"), v("kalpana", "hi-IN")])
     }
@@ -433,7 +438,7 @@ impl pdfcraft_platform::speech::Backend for FakeSpeech {
         Ok(())
     }
     fn stop(&mut self) -> Result<(), String> {
-        self.hold.store(false, std::sync::atomic::Ordering::Relaxed);
+        // The worker also stops the backend before each start, so this can't release `hold`.
         Ok(())
     }
     fn finished(&mut self) -> Result<bool, String> {
@@ -445,7 +450,7 @@ impl pdfcraft_platform::speech::Backend for FakeSpeech {
 fn fake_speech(h: &mut Harness<'static, PdfCraftApp>, hold: bool) -> (Said, std::sync::Arc<std::sync::atomic::AtomicBool>) {
     let said = Said::default();
     let held = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(hold));
-    h.state_mut().set_speech_backend(Box::new(FakeSpeech { said: said.clone(), hold: held.clone() }));
+    h.state_mut().set_speech_backend(Box::new(FakeSpeech { said: said.clone(), hold: held.clone(), broken: false }));
     (said, held)
 }
 
@@ -484,4 +489,133 @@ fn a_missing_saved_voice_is_noted_in_preferences() {
     h.get_by_label("Play sample").click();
     crate::support::wait_until(&mut h, "the sample", |_| !said.lock().unwrap().is_empty());
     assert_eq!(said.lock().unwrap()[0].1.as_deref(), Some("david"));
+}
+
+/// A provider that answers with a respelling line, then "Brief.".
+fn respelled(test: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("pdfcraft-define-{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let answer = dir.join("answer.txt");
+    std::fs::write(&answer, "Say: ih\u{b7}*fem*\u{b7}er\u{b7}uhl\nBrief.\n").unwrap();
+    if cfg!(windows) { format!("cmd /C type \"{}\"", answer.display()) } else { format!("cat \"{}\"", answer.display()) }
+}
+
+/// The speaker's place on screen, and the card's top.
+fn speaker_and_card(h: &Harness<'static, PdfCraftApp>) -> (egui::Rect, egui::Pos2) {
+    let speaker = h.get_by_label("Pronounce").rect();
+    let card = h.state().define_popup.as_ref().and_then(|p| p.pos()).expect("placed");
+    (speaker, card)
+}
+
+#[test]
+fn the_speaker_works_before_the_meaning_arrives() {
+    let slow = if cfg!(windows) { "cmd /C ping -n 6 127.0.0.1" } else { "sleep 5" };
+    let mut h = harness_with(fixture(), slow.into(), true);
+    let (said, _) = fake_speech(&mut h, false);
+    select_word(&mut h);
+    assert!(h.state_mut().execute("ai.define"));
+    h.run_steps(3);
+    assert_eq!(state(h.state()), Some(DefineState::Loading));
+    h.get_by_label("Pronounce").click();
+    crate::support::wait_until(&mut h, "the word said", |_| !said.lock().unwrap().is_empty());
+    assert_eq!(said.lock().unwrap()[0].0, "ephemeral");
+}
+
+#[test]
+fn clicking_the_speaker_says_the_word_once() {
+    let mut h = harness_with(fixture(), respelled("once"), true);
+    let (said, _) = fake_speech(&mut h, false);
+    select_word(&mut h);
+    assert!(h.state_mut().execute("ai.define"));
+    crate::support::wait_until(&mut h, "the answer", |app| state(app) == Some(DefineState::Answer("Brief.".into())));
+    h.run_steps(2);
+    h.get_by_label("Pronounce").click();
+    crate::support::wait_until(&mut h, "the word said", |_| !said.lock().unwrap().is_empty());
+    h.run_steps(5);
+    assert_eq!(*said.lock().unwrap(), [("ephemeral".to_owned(), Some("david".to_owned()))], "the word as written, once, in an English voice");
+}
+
+#[test]
+fn the_speaker_is_disabled_while_speaking() {
+    let mut h = harness(true);
+    let (said, held) = fake_speech(&mut h, true);
+    answered(&mut h);
+    h.get_by_label("Pronounce").click();
+    crate::support::wait_until(&mut h, "speaking", |_| !said.lock().unwrap().is_empty());
+    h.run_steps(2);
+    let speaking = h.get_by_label("Pronouncing\u{2026}");
+    assert!(speaking.accesskit_node().is_disabled(), "no second press while it speaks");
+    held.store(false, std::sync::atomic::Ordering::Relaxed);
+    crate::support::wait_until(&mut h, "done speaking", |app| !app.pronouncing());
+    h.run_steps(2);
+    assert!(!h.get_by_label("Pronounce").accesskit_node().is_disabled(), "back once it has spoken");
+    assert_eq!(said.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn the_respelling_shows_under_the_word() {
+    let mut h = harness_with(fixture(), respelled("under"), true);
+    fake_speech(&mut h, false);
+    select_word(&mut h);
+    assert!(h.state_mut().execute("ai.define"));
+    crate::support::wait_until(&mut h, "the answer", |app| state(app) == Some(DefineState::Answer("Brief.".into())));
+    h.run_steps(2);
+    let popup = h.state().define_popup.as_ref().unwrap();
+    assert_eq!(popup.respelling().map(|r| r.text()), Some("ih\u{b7}fem\u{b7}er\u{b7}uhl".to_owned()));
+    assert!(h.query_by_label("ih\u{b7}fem\u{b7}er\u{b7}uhl").is_some(), "the respelling is on the card");
+    let (speaker, card) = speaker_and_card(&h);
+    assert!(speaker.top() >= card.y + 44.0, "the speaker follows the respelling, under the header: {speaker:?} {card:?}");
+    // PDFCRAFT_DEFINE_SHOTS=<folder> saves the card in both themes, to look at.
+    if let Ok(dir) = std::env::var("PDFCRAFT_DEFINE_SHOTS") {
+        let _gpu = crate::gpu();
+        for theme in ["light", "dark"] {
+            h.state_mut().set_option("theme", theme).unwrap();
+            h.run_steps(3);
+            h.render().unwrap().save(std::path::Path::new(&dir).join(format!("define-respelling-{theme}.png"))).unwrap();
+        }
+    }
+}
+
+#[test]
+fn no_respelling_keeps_the_speaker_after_the_word() {
+    let mut h = harness(true);
+    fake_speech(&mut h, false);
+    answered(&mut h);
+    assert!(h.state().define_popup.as_ref().unwrap().respelling().is_none());
+    let (speaker, card) = speaker_and_card(&h);
+    assert!(speaker.bottom() <= card.y + 44.0, "the speaker is in the header: {speaker:?} {card:?}");
+}
+
+#[test]
+fn closing_the_card_stops_pronouncing() {
+    let mut h = harness(true);
+    let (said, held) = fake_speech(&mut h, true);
+    answered(&mut h);
+    h.get_by_label("Pronounce").click();
+    crate::support::wait_until(&mut h, "speaking", |_| !said.lock().unwrap().is_empty());
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().define_popup.is_none());
+    // Still "speaking" as far as the stand-in knows: only a stop ends it.
+    assert!(held.load(std::sync::atomic::Ordering::Relaxed));
+    crate::support::wait_until(&mut h, "stopped", |app| !app.pronouncing());
+    assert_eq!(said.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_failed_pronounce_says_why() {
+    let mut h = harness(true);
+    let said = Said::default();
+    let held = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    h.state_mut().set_speech_backend(Box::new(FakeSpeech { said, hold: held, broken: true }));
+    answered(&mut h);
+    // The voices were asked for when the card opened, so the reason is there before a press.
+    let before = h.get_by_label_contains("Couldn't pronounce: ");
+    assert!(!before.accesskit_node().is_disabled(), "it can be tried");
+    before.click();
+    crate::support::wait_until(&mut h, "the failure", |app| !app.pronouncing());
+    h.run_steps(3);
+    let button = h.get_by_label_contains("Couldn't pronounce: ");
+    assert!(button.accesskit_node().label().unwrap_or_default().contains("no speech engine is installed"));
+    assert!(!button.accesskit_node().is_disabled(), "it can be tried again");
 }

@@ -234,6 +234,8 @@ pub struct DefinePopup {
     /// Who is being asked, for the status line while loading.
     provider: String,
     state: DefineState,
+    /// How to say the word, once the answer gave a good respelling.
+    respelling: Option<pdfcraft_ai::Respelling>,
     job: Option<DefineJob>,
     /// When the meaning was copied (egui time), for the check on the copy button.
     copied_at: Option<f64>,
@@ -242,6 +244,11 @@ pub struct DefinePopup {
 impl DefinePopup {
     pub fn word(&self) -> &str {
         &self.word
+    }
+
+    /// How to say the word, when the answer gave a good respelling.
+    pub fn respelling(&self) -> Option<&pdfcraft_ai::Respelling> {
+        self.respelling.as_ref()
     }
 
     pub fn state(&self) -> &DefineState {
@@ -379,6 +386,7 @@ impl PdfCraftApp {
             model,
             provider: asking,
             state: DefineState::Loading,
+            respelling: None,
             job: Some(job),
             copied_at: None,
         };
@@ -386,7 +394,10 @@ impl PdfCraftApp {
             popup.job = None;
             popup.state = DefineState::Error(e.to_string());
         }
-        // Replacing the popup drops its job, which stops that lookup.
+        // Replacing the popup drops its job, which stops that lookup, and stops saying its word.
+        self.pronouncer.stop_card();
+        // The voices are listed by the time the word is asked for, so Automatic can pick one.
+        self.pronouncer.want_voices();
         self.define_popup = Some(popup);
         true
     }
@@ -394,6 +405,7 @@ impl PdfCraftApp {
 
 enum Choice {
     Close,
+    Pronounce,
     Copy(String),
     Settings,
 }
@@ -440,16 +452,29 @@ fn paragraph(ui: &egui::Ui, text: &str, font: egui::FontId, line_height: f32, co
 
 /// Draw the Define popup, if one is open, and take in the provider's answer.
 pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
+    if app.define_popup.is_none() {
+        // The card closed (Close, Escape, Settings): its word stops too.
+        app.pronouncer.stop_card();
+        return;
+    }
+    let speaker = Speaker::of(&app.pronouncer);
+    if speaker.busy {
+        // Speech ends on the speech worker; look again so the speaker comes back.
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
     let Some(popup) = app.define_popup.as_mut() else { return };
     if let Some(job) = &popup.job {
         let received = match job.receiver.try_recv() {
-            Ok(result) => Some(result.map(|d| d.text).map_err(|e| e.to_string())),
+            Ok(result) => Some(result.map(|d| (d.text, d.respelling)).map_err(|e| e.to_string())),
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => Some(Err(tl!("The lookup stopped unexpectedly.").to_string())),
         };
         if let Some(result) = received {
             popup.state = match result {
-                Ok(answer) => DefineState::Answer(answer),
+                Ok((answer, respelling)) => {
+                    popup.respelling = respelling;
+                    DefineState::Answer(answer)
+                }
                 Err(why) => DefineState::Error(why),
             };
             popup.job = None;
@@ -506,13 +531,23 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
             let show_model = !popup.model.is_empty() && !matches!(popup.state, DefineState::Error(_));
             let model = show_model.then(|| crate::bidi::layout_ltr(ui, popup.model.clone(), theme::regular(12.0), t.text_faint));
             let model_room = model.as_ref().map_or(0.0, |g| 8.0 + g.size().x);
-            let word_room = (grip.left() - 8.0 - (header.left() + EDGE) - model_room).max(24.0);
+            // Without a respelling the speaker follows the word in the header.
+            let speaker_in_header = popup.respelling.is_none();
+            let speaker_room = if speaker_in_header { 4.0 + ICON_BUTTON } else { 0.0 };
+            let word_room = (grip.left() - 8.0 - (header.left() + EDGE) - model_room - speaker_room).max(24.0);
             let mut job = egui::text::LayoutJob::simple_singleline(popup.word.clone(), theme::semibold(15.0), t.text);
             job.wrap = egui::text::TextWrapping::truncate_at_width(word_room);
             let word = ui.fonts_mut(|f| f.layout_job(job));
             let word_at = pos2(header.left() + EDGE, header.center().y - word.size().y / 2.0);
-            let word_end = word_at.x + word.size().x;
+            let mut word_end = word_at.x + word.size().x;
             ui.painter().galley(word_at, word, t.text);
+            if speaker_in_header {
+                let at = Rect::from_min_size(pos2(word_end + 4.0, header.center().y - ICON_BUTTON / 2.0), Vec2::splat(ICON_BUTTON));
+                if speaker.button(ui, at, id.with("pronounce")).clicked() {
+                    choice = Some(Choice::Pronounce);
+                }
+                word_end = at.right() - 8.0;
+            }
             if let Some(model) = model {
                 ui.painter().galley(pos2(word_end + 8.0, header.center().y - model.size().y / 2.0), model, t.text_faint);
             }
@@ -525,6 +560,21 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
             }
             if quiet_button(ui, close, id.with("close"), "x", tl!("Close"), None).clicked() {
                 choice = Some(Choice::Close);
+            }
+            if let Some(respelling) = &popup.respelling {
+                // Under the word, muted: the syllables, the stressed one bold, then the speaker.
+                let line = respelling_galley(ui, respelling, &t);
+                let (row, resp) = ui.allocate_exact_size(vec2(width, ICON_BUTTON), Sense::hover());
+                let text = respelling.text();
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text.as_str()));
+                let at = pos2(row.left() + EDGE, row.center().y - line.size().y / 2.0);
+                let end = at.x + line.size().x;
+                ui.painter().galley(at, line, t.text_muted);
+                let button = Rect::from_min_size(pos2(end + 2.0, row.top()), Vec2::splat(ICON_BUTTON));
+                if speaker.button(ui, button, id.with("pronounce")).clicked() {
+                    choice = Some(Choice::Pronounce);
+                }
+                ui.add_space(4.0);
             }
             match &popup.state {
                 DefineState::Loading => {
@@ -631,6 +681,12 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
             ctx.request_repaint_after(Duration::from_secs_f64(COPIED_FOR));
         }
         Some(Choice::Close) => app.define_popup = None,
+        Some(Choice::Pronounce) => {
+            let word = popup.word.clone();
+            let (voice, _) = app.pronunciation_voice();
+            app.pronouncer.say_for_card(&word, voice);
+            ctx.request_repaint();
+        }
         Some(Choice::Settings) => {
             app.define_popup = None;
             app.open_ai_preferences();
@@ -640,6 +696,55 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
     if escape {
         app.define_popup = None;
     }
+}
+
+/// The speaker: whether it can be pressed, and what its tooltip (its accessible name) says.
+struct Speaker {
+    busy: bool,
+    enabled: bool,
+    tip: String,
+}
+
+impl Speaker {
+    fn of(pronouncer: &crate::pronounce::Pronouncer) -> Self {
+        let busy = pronouncer.busy();
+        let (enabled, tip) = if busy {
+            (false, tl!("Pronouncing…").to_owned())
+        } else if pronouncer.unavailable() {
+            (false, tl!("Pronounce needs Windows, macOS or Linux").to_owned())
+        } else if let Some(why) = pronouncer.last_error() {
+            (true, format!("{}{why}", tl!("Couldn't pronounce: ")))
+        } else {
+            (true, tl!("Pronounce").to_owned())
+        };
+        Self { busy, enabled, tip }
+    }
+
+    /// The 28 × 28 speaker at `rect`: a quiet button, or a faint icon that can't be pressed.
+    fn button(&self, ui: &mut egui::Ui, rect: Rect, id: egui::Id) -> egui::Response {
+        if self.enabled {
+            return quiet_button(ui, rect, id, "volume-2", &self.tip, None);
+        }
+        let t = Tokens::get(ui.ctx());
+        let resp = ui.interact(rect, id, Sense::hover());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, self.tip.as_str()));
+        crate::icons::paint(ui, rect, "volume-2", 16.0, t.text_faint);
+        resp.on_hover_text(self.tip.as_str())
+    }
+}
+
+/// The respelling as shown: syllables between faint dots, the stressed one in the text colour and
+/// semibold, the others muted.
+fn respelling_galley(ui: &egui::Ui, respelling: &pdfcraft_ai::Respelling, t: &Tokens) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    for (i, syllable) in respelling.syllables.iter().enumerate() {
+        if i > 0 {
+            job.append("·", 0.0, egui::TextFormat::simple(theme::regular(13.0), t.text_faint));
+        }
+        let (font, color) = if Some(i) == respelling.stressed { (theme::semibold(13.0), t.text) } else { (theme::regular(13.0), t.text_muted) };
+        job.append(syllable, 0.0, egui::TextFormat::simple(font, color));
+    }
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 /// A 12 px spinner centred on `center`: a divider-coloured ring with an accent arc that turns

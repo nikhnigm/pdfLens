@@ -126,6 +126,10 @@ pub(crate) fn voice_label(voice: &Voice) -> String {
 pub struct Pronouncer {
     player: Player,
     asked_voices: bool,
+    /// Whether what it says now was asked for by the Define card, which stops it on closing.
+    for_card: bool,
+    /// Why the last request was refused before it reached the voice.
+    refused: Option<String>,
 }
 
 impl Default for Pronouncer {
@@ -136,11 +140,11 @@ impl Default for Pronouncer {
 
 impl Pronouncer {
     pub fn new() -> Self {
-        Self { player: Player::new(), asked_voices: false }
+        Self::from_player(Player::new())
     }
 
     pub(crate) fn from_player(player: Player) -> Self {
-        Self { player, asked_voices: false }
+        Self { player, asked_voices: false, for_card: false, refused: None }
     }
 
     /// Asks for the installed voices once; they arrive in [`Self::voices`].
@@ -160,8 +164,25 @@ impl Pronouncer {
 
     /// Says `text` once, in `voice` (`None`: the system's default voice).
     pub(crate) fn say(&mut self, text: &str, voice: Option<String>) -> Result<(), String> {
+        self.for_card = false;
         // Pronounce belongs to no page; the player wants one, from 1.
-        self.player.start(vec![Chunk { page: 1, text: text.into() }], Options { voice, ..Options::default() })
+        let result = self.player.start(vec![Chunk { page: 1, text: text.into() }], Options { voice, ..Options::default() });
+        self.refused = result.as_ref().err().cloned();
+        result
+    }
+
+    /// Says the defined word for the Define card, which stops it when it closes.
+    pub(crate) fn say_for_card(&mut self, word: &str, voice: Option<String>) {
+        if self.say(word, voice).is_ok() {
+            self.for_card = true;
+        }
+    }
+
+    /// Stops what the Define card asked for, and nothing else (a sample in Preferences goes on).
+    pub(crate) fn stop_card(&mut self) {
+        if std::mem::take(&mut self.for_card) && self.busy() {
+            self.stop();
+        }
     }
 
     /// Whether it is speaking (or about to).
@@ -174,6 +195,20 @@ impl Pronouncer {
             log::warn!("could not stop speech: {e}");
         }
     }
+
+    /// Whether this build can't speak at all.
+    pub(crate) fn unavailable(&self) -> bool {
+        !self.player.available()
+    }
+
+    /// What went wrong the last time, until it speaks again.
+    pub(crate) fn last_error(&self) -> Option<String> {
+        if let Some(why) = &self.refused {
+            return Some(why.clone());
+        }
+        let status = self.player.status();
+        (status.state == State::Error).then(|| status.error.unwrap_or_default())
+    }
 }
 
 impl crate::PdfCraftApp {
@@ -181,6 +216,11 @@ impl crate::PdfCraftApp {
     pub fn set_speech_backend(&mut self, backend: Box<dyn pdfcraft_platform::speech::Backend + Send>) {
         self.pronouncer.stop();
         self.pronouncer = Pronouncer::from_player(Player::with_backend(backend));
+    }
+
+    /// Whether Pronounce is speaking (or about to).
+    pub fn pronouncing(&self) -> bool {
+        self.pronouncer.busy()
     }
 
     /// The installed voices Pronounce can use, once known (Preferences ▸ AI asks for them).
