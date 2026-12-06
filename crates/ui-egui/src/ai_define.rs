@@ -315,8 +315,8 @@ pub struct DefinePopup {
     job: Option<DefineJob>,
     /// When the meaning was copied (egui time), for the check on the copy button.
     copied_at: Option<f64>,
-    /// The view whose word this is.
-    view: usize,
+    /// The document whose word this is (by id: its tab may move or another close).
+    doc: pdfcraft_engine::DocId,
 }
 
 impl DefinePopup {
@@ -467,7 +467,7 @@ impl PdfCraftApp {
             respelling: None,
             job: Some(job),
             copied_at: None,
-            view: index,
+            doc: self.views[index].id,
         };
         if let Err(e) = std::thread::Builder::new().name("pdfcraft-ai-define".into()).spawn(work) {
             popup.job = None;
@@ -485,6 +485,7 @@ impl PdfCraftApp {
 /// Open the card of a defined word from its stored answer (`answer`, as the Define cache writes
 /// it), anchored to `rect` on screen: no provider is asked.
 pub(crate) fn open_stored(app: &mut PdfCraftApp, view: usize, phrase: &str, answer: &str, rect: Rect) {
+    let Some(doc) = app.views.get(view).map(|v| v.id) else { return };
     let parsed = pdfcraft_ai::parse_answer(answer).ok();
     let (meaning, respelling) = match parsed {
         Some(a) => (a.meaning, a.respelling),
@@ -504,7 +505,7 @@ pub(crate) fn open_stored(app: &mut PdfCraftApp, view: usize, phrase: &str, answ
         respelling,
         job: None,
         copied_at: None,
-        view,
+        doc,
     });
 }
 
@@ -581,7 +582,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
             popup.state = match result {
                 Ok((answer, respelling)) => {
                     popup.respelling = respelling.clone();
-                    answered = Some((popup.view, popup.word.clone(), pdfcraft_ai::Answer { respelling, meaning: answer.clone() }));
+                    answered = Some((popup.doc, popup.word.clone(), pdfcraft_ai::Answer { respelling, meaning: answer.clone() }));
                     DefineState::Answer(answer)
                 }
                 Err(why) => DefineState::Error(why),
@@ -590,11 +591,15 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
         }
     }
     // A word looked up is underlined wherever it appears.
-    if let Some((view, word, answer)) = answered {
+    if let Some((doc, word, answer)) = answered
+        && let Some(view) = app.views.iter().position(|v| v.id == doc)
+    {
         app.define_succeeded(view, &word, &answer);
     }
     // The underline toggle: with underlining on, whether the word is underlined, and how often.
-    let underline = app.define_popup.as_ref().filter(|_| app.ai.underline.on).map(|p| app.defined_count(p.view, &p.word));
+    // Only for the document in front: underlines are changed there.
+    let card_view = app.define_popup.as_ref().and_then(|p| app.active.filter(|&i| app.views.get(i).is_some_and(|v| v.id == p.doc)));
+    let underline = app.define_popup.as_ref().zip(card_view).filter(|_| app.ai.underline.on).map(|(p, i)| app.defined_count(i, &p.word));
     let Some(popup) = app.define_popup.as_mut() else { return };
     let t = Tokens::get(ctx);
     let screen = ctx.content_rect();
@@ -824,8 +829,9 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
             app.define_popup = None;
             app.open_ai_preferences();
         }
-        Some(Choice::Underline(meaning)) => {
-            let (view, word) = (popup.view, popup.word.clone());
+        // The toggle shows only while the card's document is in front (`card_view`).
+        Some(Choice::Underline(meaning)) if let Some(view) = card_view => {
+            let word = popup.word.clone();
             let cached = pdfcraft_ai::Answer { respelling: popup.respelling.clone(), meaning }.to_cached();
             if app.is_defined(view, &word) {
                 app.remove_defined_with_notice(view, Some(&word));
@@ -833,7 +839,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
                 app.underline_word(view, &word, cached);
             }
         }
-        None => {}
+        Some(Choice::Underline(_)) | None => {}
     }
     if escape {
         app.define_popup = None;

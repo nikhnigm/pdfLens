@@ -683,13 +683,13 @@ fn defined_word_hit(view: &DocView, xf: &PageXform, page: usize, p: Pos2) -> Opt
 }
 
 /// A click with Select on a defined word's underline: its Define card, from the stored meaning, by
-/// that occurrence.
-fn defined_word_click(view: &mut DocView, resp: &egui::Response, slot: &PageSlot, input: &PageInput) {
+/// that occurrence. `pointer` is the page pointer's position (where a touch lifted, too).
+fn defined_word_click(view: &mut DocView, resp: &egui::Response, slot: &PageSlot, input: &PageInput, pointer: Option<Pos2>) {
     let PageSlot { i, xf, .. } = *slot;
     if !resp.clicked() || input.consumed || !input.released_over {
         return;
     }
-    let (PagePress::Mine(Owner::DefinedWord { word }), Some(p)) = (input.press, resp.interact_pointer_pos()) else { return };
+    let (PagePress::Mine(Owner::DefinedWord { word }), Some(p)) = (input.press, pointer) else { return };
     let (vx, vy) = xf.screen_to_view(p);
     if let Some((hit, rect)) = view.defined.hit(i, [vx, vy])
         && hit == word
@@ -1099,7 +1099,7 @@ pub(super) fn page_overlays(ui: &mut egui::Ui, view: &mut DocView, frame: &mut P
         frame.out.clicked_link = Some(LinkTarget::Uri(uri));
     }
     if unobstructed && tool == QuickTool::Select {
-        defined_word_click(view, resp, slot, input);
+        defined_word_click(view, resp, slot, input, pointer);
     }
     // Comments say what they are with any tool, beside its cursor, as Acrobat's do.
     comments::describe(&pcx, view);

@@ -57,6 +57,12 @@ impl Automation {
         let look = look(a)?;
         let meaning = a.opt_str("meaning")?.unwrap_or_default().to_owned();
         let save = a.opt_bool("save")?.unwrap_or(true);
+        if save && dw::tagged(&self.doc(a)?.info.annotations).iter().any(|t| t.phrase == phrase) {
+            return Err(ToolError::InvalidArgs(format!(
+                "\"{}\" is already a defined word; remove it with defined_word_remove first to change it",
+                a.str("text")?.trim()
+            )));
+        }
         let occ = self.find_defined(a, std::slice::from_ref(&phrase))?.pop().unwrap_or_default();
         if occ.pages.is_empty() {
             return Err(ToolError::InvalidArgs(format!("\"{}\" does not appear in the document", a.str("text")?.trim())));

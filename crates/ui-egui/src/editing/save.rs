@@ -313,10 +313,12 @@ impl PdfCraftApp {
         match self.session.mark_saved(id, bytes, Some(dest.to_string())) {
             Ok(()) => {
                 self.forget_recovery(id);
-                // Words underlined on screen only go with the file to its new name.
+                // Words underlined on screen only go with the file to its new name, also from a
+                // document that had none.
                 if let Some(old) = old_path {
                     self.defined_lists.rename(std::path::Path::new(&old), std::path::Path::new(dest));
                 }
+                self.remember_defined_words_of(id);
                 self.placed_signatures.remove(&id);
                 // The tab in use: `sync_views` brings any other tab of the document up to date.
                 if let Some(doc) = self.session.get(id)

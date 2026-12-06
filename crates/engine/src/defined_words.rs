@@ -27,9 +27,11 @@ pub const REMOVE_LABEL: &str = "Remove defined-word underlines";
 /// The history's name for redrawing them in a new look.
 pub const RESTYLE_LABEL: &str = "Restyle defined-word underlines";
 
-/// `phrase` as defined words compare it: case folded, whitespace runs as one space. `None` for
-/// nothing, or for more than [`MAX_WORDS`] words.
+/// `phrase` as defined words compare it: punctuation around it trimmed, case folded, whitespace
+/// runs as one space. `None` for nothing, or for more than [`MAX_WORDS`] words.
 pub fn normalize(phrase: &str) -> Option<String> {
+    // Punctuation selected with the word ("(Foucault).") is not part of it; inside it stays.
+    let phrase = phrase.trim_matches(|c: char| !c.is_alphanumeric());
     let words: Vec<&str> = phrase.split_whitespace().collect();
     if words.is_empty() || words.len() > MAX_WORDS {
         return None;
@@ -201,14 +203,42 @@ fn removal_edits(annotations: &[Annotation], phrase: Option<&str>) -> Vec<Edit> 
 }
 
 /// Redraw every defined-word underline in `look`, as one undoable step named [`RESTYLE_LABEL`]:
-/// each phrase's underlines removed and added again from `occ` (phrase → where it appears).
-pub fn restyle_edit(annotations: &[Annotation], look: Look, info: &DocInfo, occ: &[(String, Occurrences)]) -> Option<Edit> {
-    let all = tagged(annotations);
-    let mut edits = removal_edits(annotations, None);
-    for (phrase, where_) in occ {
-        let Some(contents) = all.iter().find(|t| t.phrase == *phrase).map(|t| t.contents.as_str()) else { continue };
-        edits.extend(underline_edits(phrase, contents, look, info, where_));
+/// colour and width change in place. Only a change between straight and wavy replaces an
+/// underline, by one of the other kind from its own quads, text, author and tag; one with replies
+/// keeps its kind (deleting it would take them), and a locked one is left as it is. Nothing is
+/// added where no underline was. `None` when there is nothing to restyle.
+pub fn restyle_edit(annotations: &[Annotation], look: Look) -> Option<Edit> {
+    let kind = if look.wavy { Markup::Squiggly } else { Markup::Underline };
+    let color = look.color.map(|c| f64::from(c.clamp(0.0, 1.0)));
+    let width = if look.width.is_finite() { f64::from(look.width.clamp(0.25, 12.0)) } else { 1.0 };
+    let (mut styles, mut deletes, mut adds) = (Vec::new(), Vec::new(), Vec::new());
+    for a in annotations {
+        let Some(subject) = a.subject.as_deref().filter(|s| phrase_of(s).is_some()) else { continue };
+        if !matches!(a.subtype.as_str(), "Underline" | "Squiggly") || a.locked {
+            continue;
+        }
+        let replied = annotations.iter().any(|o| o.parent == Some((a.page, a.index)));
+        if (a.subtype == "Squiggly") == look.wavy || replied {
+            styles.push(Edit::StyleAnnotation { page: a.page, index: a.index, color: Some(color), opacity: None, width: Some(width), endings: None });
+            continue;
+        }
+        let quads: Vec<[f64; 8]> = a.quads.iter().map(|q| q.map(f64::from)).collect();
+        if quads.is_empty() {
+            continue;
+        }
+        let shape = Shape::TextMarkup { kind, quads };
+        let style = Style { color, width, ..Style::default_for(&shape) };
+        let author = a.author.clone().unwrap_or_default();
+        let annotation = NewAnnotation { page: a.page, shape, style, contents: a.contents.clone().unwrap_or_default(), author };
+        deletes.push((a.page, a.index));
+        adds.push(Edit::AddTaggedAnnotation { annotation, subject: subject.to_owned() });
     }
+    // Styles first, while every index is as listed; then deletions from the highest index down,
+    // so those still to delete don't move; additions go at the end of their pages.
+    deletes.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    let mut edits = styles;
+    edits.extend(deletes.into_iter().map(|(page, index)| Edit::DeleteAnnotation { page, index }));
+    edits.extend(adds);
     (!edits.is_empty()).then(|| Edit::Batch { label: RESTYLE_LABEL.into(), edits })
 }
 
@@ -318,6 +348,15 @@ mod tests {
     }
 
     #[test]
+    fn punctuation_around_the_selection_is_not_part_of_the_word() {
+        assert_eq!(normalize("(Foucault)."), Some("foucault".into()));
+        assert_eq!(normalize("\u{201c}ephemeral,\u{201d}"), Some("ephemeral".into()));
+        assert_eq!(normalize("Foucault's"), Some("foucault's".into()), "an apostrophe inside stays");
+        assert_eq!(normalize("care, of the"), Some("care, of the".into()), "inside a phrase stays");
+        assert_eq!(normalize("--"), None);
+    }
+
+    #[test]
     fn subjects_round_trip() {
         assert_eq!(phrase_of("Defined word: Foucault"), Some("foucault".into()));
         assert_eq!(phrase_of("Underline"), None);
@@ -392,5 +431,42 @@ mod tests {
             matches!(&edits[0], Edit::AddTaggedAnnotation { annotation, .. } if matches!(annotation.shape, Shape::TextMarkup { kind: Markup::Underline, .. }))
         );
         assert_eq!(underline_edit("foucault", "", look, &doc_info(), &Occurrences::default()), None);
+    }
+
+    #[test]
+    fn a_new_colour_restyles_in_place_and_adds_nothing() {
+        let look = Look { color: [0.1, 0.6, 0.4], wavy: false, width: 2.0 };
+        let edits = batch(restyle_edit(&three_tagged(), look));
+        assert_eq!(edits.len(), 3, "one per tagged underline: {edits:?}");
+        for (e, index) in edits.iter().zip([1, 2, 3]) {
+            let Edit::StyleAnnotation { page: 0, index: i, color: Some(c), width: Some(w), opacity: None, endings: None } = e else {
+                panic!("{e:?}")
+            };
+            assert_eq!(*i, index);
+            assert!((c[1] - 0.6).abs() < 1e-6 && (*w - 2.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn wavy_replaces_each_underline_from_its_own_quads_and_keeps_replies() {
+        let mut all = three_tagged();
+        all[1].author = Some("Ana".into());
+        all[1].quads = vec![[1.0, 2.0, 3.0, 2.0, 1.0, 0.0, 3.0, 0.0]];
+        // A reply to the "ephemeral" underline: that one keeps its kind and only changes colour.
+        let mut reply = annotation(0, 4, "Re");
+        reply.subtype = "Text".into();
+        reply.parent = Some((0, 2));
+        all.push(reply);
+        all[3].locked = true;
+        let look = Look { color: [0.1, 0.6, 0.4], wavy: true, width: 1.0 };
+        let edits = batch(restyle_edit(&all, look));
+        assert!(matches!(edits[0], Edit::StyleAnnotation { index: 2, .. }), "{edits:?}");
+        assert!(matches!(edits[1], Edit::DeleteAnnotation { page: 0, index: 1 }), "{edits:?}");
+        let Edit::AddTaggedAnnotation { annotation: added, subject } = &edits[2] else { panic!("{edits:?}") };
+        assert_eq!(subject, "Defined word: Foucault");
+        assert_eq!((added.contents.as_str(), added.author.as_str()), ("A French philosopher.", "Ana"));
+        assert!(matches!(&added.shape, Shape::TextMarkup { kind: Markup::Squiggly, quads } if quads == &[[1.0, 2.0, 3.0, 2.0, 1.0, 0.0, 3.0, 0.0]]));
+        assert_eq!(edits.len(), 3, "the locked one is left alone: {edits:?}");
+        assert_eq!(restyle_edit(&[annotation(0, 0, "Underline")], look), None);
     }
 }

@@ -128,3 +128,12 @@ fn a_page_without_text_defines_nothing() {
     assert!(matches!(&e, ToolError::InvalidArgs(m) if m.contains("does not appear")), "{e}");
     assert_eq!(ok(&mut a, "defined_words", json!({"doc": doc}))["words"], json!([]));
 }
+
+#[test]
+fn a_word_already_defined_is_not_underlined_twice() {
+    let (_dir, mut a, doc) = open(book());
+    ok(&mut a, "defined_word_add", json!({"doc": doc, "text": "Foucault"}));
+    let e = a.call("defined_word_add", &json!({"doc": doc, "text": "foucault"})).unwrap_err();
+    assert!(matches!(&e, ToolError::InvalidArgs(m) if m.contains("already a defined word")), "{e}");
+    assert_eq!(kinds(&mut a, doc).len(), 2, "one underline per page, as before");
+}

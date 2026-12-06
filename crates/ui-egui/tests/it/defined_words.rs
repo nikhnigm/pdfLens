@@ -287,3 +287,66 @@ fn a_row_jumps_to_the_next_occurrence() {
     click_label(&mut h, "foucault");
     crate::support::wait_until(&mut h, "page 1", |app| app.views[0].current == 0);
 }
+
+#[test]
+fn save_as_of_an_untitled_document_keeps_its_on_screen_words() {
+    let mut h = harness(|ai| ai.underline.save = false);
+    define(&mut h);
+    crate::support::wait_until(&mut h, "the underlines", underlined);
+    let out = std::env::temp_dir().join(format!("pdfcraft-defined-save-as-{}.pdf", std::process::id()));
+    h.state_mut().save_override = Some(out.to_string_lossy().into_owned());
+    assert!(h.state_mut().save_active(pdfcraft_ui_egui::SaveTarget::As));
+    let prefs: serde_json::Value = serde_json::from_str(&h.state().persist()).expect("json");
+    let remembered = prefs["defined_words"].to_string();
+    let _ = std::fs::remove_file(&out);
+    assert!(remembered.contains("pdfcraft-defined-save-as-") && remembered.contains("ephemeral"), "{remembered}");
+}
+
+#[test]
+fn tapping_an_underline_reopens_its_card() {
+    let mut h = harness(|_| {});
+    define(&mut h);
+    crate::support::wait_until(&mut h, "the underlines", |app| underlined(app) && !subjects(app).is_empty());
+    h.state_mut().define_popup = None;
+    crate::support::wait_until(&mut h, "the page text", |app| app.views[0].glyph_screen_rect(0, 24 + 3).is_some());
+    let p = h.state().views[0].glyph_screen_rect(0, 24 + 3).expect("on screen").center();
+    crate::support::input::touch_tap(&mut h, p);
+    assert_eq!(h.state().define_popup.as_ref().map(|p| p.word()), Some("ephemeral"));
+}
+
+#[test]
+fn an_answer_underlines_its_own_document_after_another_tab_closes() {
+    let mut h = harness_on(book(), |_| {});
+    h.state_mut().open_bytes("text.pdf", None, fixture()).expect("opens");
+    h.run_steps(4);
+    crate::support::settle(&mut h);
+    assert_eq!(h.state().active, Some(1));
+    crate::support::wait_until(&mut h, "the page text", |app| app.views[1].glyph_screen_rect(0, 18).is_some());
+    h.state_mut().views[1].select_text(0, 10, 18);
+    h.run_steps(2);
+    assert!(h.state_mut().execute("ai.define"));
+    // The book's tab closes before the answer is read: the card's document is now the first tab.
+    h.state_mut().close_tab(0);
+    crate::support::wait_until(&mut h, "the answer", |app| state(app) == Some(DefineState::Answer("Brief.".into())));
+    crate::support::wait_until(&mut h, "the underlines", |app| underlined(app) && !subjects(app).is_empty());
+}
+
+#[test]
+fn a_word_defined_before_switching_tabs_is_saved_in_its_own_file() {
+    let mut h = harness_on(book(), |_| {});
+    h.state_mut().open_bytes("text.pdf", None, fixture()).expect("opens");
+    h.run_steps(4);
+    crate::support::settle(&mut h);
+    crate::support::wait_until(&mut h, "the page text", |app| app.views[1].glyph_screen_rect(0, 18).is_some());
+    h.state_mut().views[1].select_text(0, 10, 18);
+    h.run_steps(2);
+    assert!(h.state_mut().execute("ai.define"));
+    crate::support::wait_until(&mut h, "the answer", |app| state(app) == Some(DefineState::Answer("Brief.".into())));
+    // Another tab comes to the front before the word is written.
+    h.state_mut().active = Some(0);
+    h.run_steps(8);
+    let annotations = |app: &PdfCraftApp, i: usize| app.session.get(app.views[i].id).map_or(0, |d| d.info.annotations.len());
+    assert_eq!(annotations(h.state(), 0), 0, "nothing written into the other file");
+    h.state_mut().active = Some(1);
+    crate::support::wait_until(&mut h, "the underline saved in its own file", |app| annotations(app, 1) == 1);
+}

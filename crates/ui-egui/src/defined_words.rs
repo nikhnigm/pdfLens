@@ -164,6 +164,7 @@ impl PdfCraftApp {
         let look = on.then(|| self.ai.underline.look());
         let generation = doc.edit_generation();
         let changed = view.defined.stale || view.defined.seen != Some(generation);
+        let active = self.active == Some(i);
         let mut finished = Vec::new();
         let Some(view) = self.views.get_mut(i) else { return };
         let v = &mut view.defined;
@@ -218,7 +219,6 @@ impl PdfCraftApp {
                         v.occ = fresh;
                         v.scan = None;
                         marks = true;
-                        finished = std::mem::take(&mut v.pending);
                         break;
                     }
                     Err(mpsc::TryRecvError::Empty) => break,
@@ -227,6 +227,11 @@ impl PdfCraftApp {
         }
         if marks {
             rebuild_marks(v, &doc.info);
+        }
+        // Words waiting to be saved are written once found, into the document in front: one in
+        // another tab keeps them until it is in front again.
+        if active && v.scan.is_none() {
+            finished = std::mem::take(&mut v.pending);
         }
         for w in finished {
             self.write_underlines(i, w);
@@ -255,29 +260,20 @@ impl PdfCraftApp {
         }
     }
 
-    /// Redraw view `i`'s saved underlines in the current look, as one undoable step: when it is
-    /// the active view, its scan is done, and no button is held (a colour being dragged).
+    /// Redraw view `i`'s saved underlines in the current look, in place and as one undoable step:
+    /// when saving is on, it is the active view and no button is held (a colour being dragged).
+    /// With saving off the document is left as it is.
     fn restyle_if_due(&mut self, i: usize) {
         let held = self.ctx.as_ref().is_some_and(|c| c.input(|input| input.pointer.any_down()));
-        if self.active != Some(i) || held || !self.ai.underline.on {
+        let u = self.ai.underline;
+        if self.active != Some(i) || held || !u.on {
             return;
         }
-        let Some(view) = self.views.get(i) else { return };
-        let v = &view.defined;
-        if !v.restyle || v.scan.is_some() || !v.pending.is_empty() {
+        let Some(view) = self.views.get_mut(i) else { return };
+        if !std::mem::take(&mut view.defined.restyle) || view.defined.readonly || !u.save {
             return;
         }
-        let Some(doc) = self.session.get(view.id) else { return };
-        let words: Vec<(String, Occurrences)> = v
-            .words
-            .iter()
-            .filter(|w| v.tagged.iter().any(|t| t.phrase == w.phrase))
-            .filter_map(|w| v.occ.get(&w.phrase).map(|o| (w.phrase.clone(), o.clone())))
-            .collect();
-        let edit = (!v.readonly).then(|| dw::restyle_edit(&doc.info.annotations, self.ai.underline.look(), &doc.info, &words)).flatten();
-        if let Some(view) = self.views.get_mut(i) {
-            view.defined.restyle = false;
-        }
+        let edit = self.session.get(view.id).and_then(|doc| dw::restyle_edit(&doc.info.annotations, u.look()));
         if let Some(edit) = edit {
             self.apply_edit(edit);
         }
@@ -287,9 +283,10 @@ impl PdfCraftApp {
     /// only when that fails.
     fn write_underlines(&mut self, i: usize, w: WordEntry) {
         let Some(view) = self.views.get(i) else { return };
-        let Some(doc) = self.session.get(view.id) else { return };
-        let Some(occ) = view.defined.occurrences(&w.phrase) else { return };
-        let edit = dw::underline_edit(&w.phrase, &w.answer, self.ai.underline.look(), &doc.info, occ);
+        let edit = match (self.session.get(view.id), view.defined.occurrences(&w.phrase)) {
+            (Some(doc), Some(occ)) => dw::underline_edit(&w.phrase, &w.answer, self.ai.underline.look(), &doc.info, occ),
+            _ => None,
+        };
         let written = match edit {
             Some(edit) if self.active == Some(i) => self.apply_edit(edit),
             _ => false,
@@ -309,6 +306,15 @@ impl PdfCraftApp {
             v.words.push(w);
         }
         self.remember_screen_words(i);
+    }
+
+    /// Remember the on-screen words of every view of document `id` under its path (after Save As).
+    pub(crate) fn remember_defined_words_of(&mut self, id: pdfcraft_engine::DocId) {
+        for i in 0..self.views.len() {
+            if self.views.get(i).is_some_and(|v| v.id == id && !v.defined.screen.is_empty()) {
+                self.remember_screen_words(i);
+            }
+        }
     }
 
     fn remember_screen_words(&mut self, i: usize) {
