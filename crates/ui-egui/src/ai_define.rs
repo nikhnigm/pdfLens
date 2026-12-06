@@ -31,12 +31,86 @@ pub struct AiPrefs {
     /// The installed voice Pronounce speaks in, by id; `None` is Automatic (a voice for the
     /// answer language, else the system's).
     pub voice: Option<String>,
+    /// How defined words are underlined.
+    pub underline: UnderlinePrefs,
 }
 
 impl Default for AiPrefs {
     fn default() -> Self {
-        Self { enabled: false, provider: ProviderConfig::default(), language: DEFAULT_LANGUAGE.into(), notice_shown: false, voice: None }
+        Self {
+            enabled: false,
+            provider: ProviderConfig::default(),
+            language: DEFAULT_LANGUAGE.into(),
+            notice_shown: false,
+            voice: None,
+            underline: UnderlinePrefs::default(),
+        }
     }
+}
+
+/// Preferences ▸ AI: underlining the words Define looked up, wherever they appear.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnderlinePrefs {
+    /// Underline defined words at all.
+    pub on: bool,
+    /// sRGB.
+    pub color: [u8; 3],
+    /// A wavy line rather than a straight one.
+    pub wavy: bool,
+    /// 2 pt rather than 1 pt.
+    pub medium: bool,
+    /// Write the underlines into the PDF (saved with it on Ctrl+S), not only on screen.
+    pub save: bool,
+}
+
+impl Default for UnderlinePrefs {
+    fn default() -> Self {
+        Self { on: true, color: [0x1B, 0x63, 0xE0], wavy: false, medium: false, save: true }
+    }
+}
+
+impl UnderlinePrefs {
+    /// How the underlines are drawn and saved.
+    pub fn look(&self) -> pdfcraft_engine::defined_words::Look {
+        pdfcraft_engine::defined_words::Look {
+            color: self.color.map(|c| f32::from(c) / 255.0),
+            wavy: self.wavy,
+            width: if self.medium { 2.0 } else { 1.0 },
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        let [r, g, b] = self.color;
+        json!({ "on": self.on, "color": format!("#{r:02X}{g:02X}{b:02X}"), "wavy": self.wavy, "medium": self.medium, "save": self.save })
+    }
+
+    /// The preferences saved in `v`; a missing or damaged value keeps its default.
+    fn from_json(v: &Value) -> Self {
+        let mut p = Self::default();
+        let flag = |key: &str, into: &mut bool| {
+            if let Some(b) = v[key].as_bool() {
+                *into = b;
+            }
+        };
+        flag("on", &mut p.on);
+        flag("wavy", &mut p.wavy);
+        flag("medium", &mut p.medium);
+        flag("save", &mut p.save);
+        if let Some(c) = v["color"].as_str().and_then(parse_rgb) {
+            p.color = c;
+        }
+        p
+    }
+}
+
+/// `#RRGGBB` as bytes.
+pub(crate) fn parse_rgb(s: &str) -> Option<[u8; 3]> {
+    let hex = s.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.is_ascii() {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
 }
 
 impl AiPrefs {
@@ -61,6 +135,7 @@ impl AiPrefs {
             "language": self.language,
             "notice_shown": self.notice_shown,
             "voice": self.voice,
+            "underline": self.underline.to_json(),
         })
     }
 
@@ -78,6 +153,7 @@ impl AiPrefs {
             prefs.language = language;
         }
         prefs.voice = text("voice").filter(|v| !v.trim().is_empty());
+        prefs.underline = UnderlinePrefs::from_json(&v["underline"]);
         // An unknown provider keeps the default provider whole, not its model with another kind.
         if let Some(kind) = v["provider"].as_str().and_then(ProviderKind::from_id) {
             prefs.provider.kind = kind;
@@ -239,6 +315,8 @@ pub struct DefinePopup {
     job: Option<DefineJob>,
     /// When the meaning was copied (egui time), for the check on the copy button.
     copied_at: Option<f64>,
+    /// The view whose word this is.
+    view: usize,
 }
 
 impl DefinePopup {
@@ -389,6 +467,7 @@ impl PdfCraftApp {
             respelling: None,
             job: Some(job),
             copied_at: None,
+            view: index,
         };
         if let Err(e) = std::thread::Builder::new().name("pdfcraft-ai-define".into()).spawn(work) {
             popup.job = None;
@@ -401,6 +480,32 @@ impl PdfCraftApp {
         self.define_popup = Some(popup);
         true
     }
+}
+
+/// Open the card of a defined word from its stored answer (`answer`, as the Define cache writes
+/// it), anchored to `rect` on screen: no provider is asked.
+pub(crate) fn open_stored(app: &mut PdfCraftApp, view: usize, phrase: &str, answer: &str, rect: Rect) {
+    let parsed = pdfcraft_ai::parse_answer(answer).ok();
+    let (meaning, respelling) = match parsed {
+        Some(a) => (a.meaning, a.respelling),
+        None => (answer.trim().to_owned(), None),
+    };
+    let anchor = if app.define_pos.is_some() { None } else { Some(rect) };
+    app.pronouncer.stop_card();
+    app.pronouncer.want_voices();
+    app.define_popup = Some(DefinePopup {
+        pos: app.define_pos,
+        anchor,
+        size: None,
+        word: phrase.to_owned(),
+        model: String::new(),
+        provider: String::new(),
+        state: DefineState::Answer(meaning),
+        respelling,
+        job: None,
+        copied_at: None,
+        view,
+    });
 }
 
 enum Choice {
@@ -463,6 +568,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
         ctx.request_repaint_after(Duration::from_millis(100));
     }
     let Some(popup) = app.define_popup.as_mut() else { return };
+    let mut answered = None;
     if let Some(job) = &popup.job {
         let received = match job.receiver.try_recv() {
             Ok(result) => Some(result.map(|d| (d.text, d.respelling)).map_err(|e| e.to_string())),
@@ -472,7 +578,8 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
         if let Some(result) = received {
             popup.state = match result {
                 Ok((answer, respelling)) => {
-                    popup.respelling = respelling;
+                    popup.respelling = respelling.clone();
+                    answered = Some((popup.view, popup.word.clone(), pdfcraft_ai::Answer { respelling, meaning: answer.clone() }));
                     DefineState::Answer(answer)
                 }
                 Err(why) => DefineState::Error(why),
@@ -480,6 +587,11 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
             popup.job = None;
         }
     }
+    // A word looked up is underlined wherever it appears.
+    if let Some((view, word, answer)) = answered {
+        app.define_succeeded(view, &word, &answer);
+    }
+    let Some(popup) = app.define_popup.as_mut() else { return };
     let t = Tokens::get(ctx);
     let screen = ctx.content_rect();
     let size = popup.size.unwrap_or(vec2(CARD_WIDTH, HEIGHT_GUESS));
@@ -768,6 +880,21 @@ mod tests {
     use super::*;
 
     const SCREEN: Rect = Rect { min: Pos2::ZERO, max: Pos2 { x: 1200.0, y: 800.0 } };
+
+    #[test]
+    fn underline_prefs_default_and_round_trip() {
+        let p = AiPrefs::default();
+        assert_eq!(p.underline, UnderlinePrefs { on: true, color: [0x1B, 0x63, 0xE0], wavy: false, medium: false, save: true });
+        let mut q = p.clone();
+        q.underline.wavy = true;
+        q.underline.save = false;
+        q.underline.color = [1, 2, 3];
+        assert_eq!(AiPrefs::from_json(&q.to_json()), q);
+        let damaged = AiPrefs::from_json(&json!({"underline": {"color": "nope", "on": 3}}));
+        assert_eq!(damaged.underline, UnderlinePrefs::default());
+        let look = UnderlinePrefs { medium: true, ..UnderlinePrefs::default() }.look();
+        assert_eq!((look.width, look.wavy), (2.0, false));
+    }
 
     #[test]
     fn the_card_opens_12_below_the_selection_with_its_pointer_over_it() {

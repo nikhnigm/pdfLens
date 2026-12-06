@@ -651,7 +651,8 @@ impl PageHits<'_> {
         let text_link = (text_links && link.is_none()).then(|| text_link_hit(view, info, xf, page, p)).flatten();
         let on_link = link.is_some() || text_link.is_some();
         let comment = if context { comments::context_hit(pcx, p) } else { comments::hit(pcx, view, p, on_link) };
-        [link, text_link, comment, pictures, paragraphs, added, objects, grips, corner, fields].into_iter().flatten().collect()
+        let defined = (!context && tool == QuickTool::Select).then(|| defined_word_hit(view, xf, page, p)).flatten();
+        [link, text_link, comment, defined, pictures, paragraphs, added, objects, grips, corner, fields].into_iter().flatten().collect()
     }
 }
 
@@ -669,11 +670,40 @@ fn text_link_hit(view: &DocView, info: &DocInfo, xf: &PageXform, page: usize, p:
     })
 }
 
+/// An underlined defined word under `p` on `page`, on screen or saved: over the comment layer, after
+/// the comments, so its underline annotation opens its card rather than selecting it (with Select;
+/// the annotation tools reach the annotation as before). A drag selects text, as anywhere else.
+fn defined_word_hit(view: &DocView, xf: &PageXform, page: usize, p: Pos2) -> Option<crate::page_router::Hit> {
+    let (vx, vy) = xf.screen_to_view(p);
+    let (word, _) = view.defined.hit(page, [vx, vy])?;
+    Some(crate::page_router::Hit {
+        declines_drag: true,
+        ..crate::page_router::Hit::new(Owner::DefinedWord { word }, Layer::Comment, egui::CursorIcon::PointingHand)
+    })
+}
+
+/// A click with Select on a defined word's underline: its Define card, from the stored meaning, by
+/// that occurrence.
+fn defined_word_click(view: &mut DocView, resp: &egui::Response, slot: &PageSlot, input: &PageInput) {
+    let PageSlot { i, xf, .. } = *slot;
+    if !resp.clicked() || input.consumed || !input.released_over {
+        return;
+    }
+    let (PagePress::Mine(Owner::DefinedWord { word }), Some(p)) = (input.press, resp.interact_pointer_pos()) else { return };
+    let (vx, vy) = xf.screen_to_view(p);
+    if let Some((hit, rect)) = view.defined.hit(i, [vx, vy])
+        && hit == word
+    {
+        view.defined.clicked = Some((word, xf.view_rect(rect)));
+    }
+}
+
 /// Text layer: find matches, selection, I-beam and drag-to-select.
 pub(super) fn text_layer(ui: &mut egui::Ui, view: &mut DocView, frame: &mut PageFrame<'_>, slot: &PageSlot, input: &PageInput) {
     let PageEnv { selects_text, tool, .. } = frame.env;
     let PageSlot { i, r, xf } = *slot;
     let PageFrame { resp, ptr, pointer, .. } = *frame;
+    crate::defined_words::paint(ui, &view.defined, i, xf);
     if let Some(text) = view.texts.get(&i).cloned() {
         paint_text_marks(ui, view, &text, i, xf, resp.dragged());
         if selects_text
@@ -1067,6 +1097,9 @@ pub(super) fn page_overlays(ui: &mut egui::Ui, view: &mut DocView, frame: &mut P
         && let Some(uri) = view.text_link_uri(i, index)
     {
         frame.out.clicked_link = Some(LinkTarget::Uri(uri));
+    }
+    if unobstructed && tool == QuickTool::Select {
+        defined_word_click(view, resp, slot, input);
     }
     // Comments say what they are with any tool, beside its cursor, as Acrobat's do.
     comments::describe(&pcx, view);

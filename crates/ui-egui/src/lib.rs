@@ -95,6 +95,7 @@ mod ai_define;
 mod pronounce;
 pub use ai_define::{AiPrefs, DefinePopup, DefineState};
 mod app;
+mod defined_words;
 mod frame_guard;
 mod hooks;
 mod persist;
@@ -476,6 +477,8 @@ pub struct PdfCraftApp {
     pub restore_last_view: bool,
     /// How files were last shown, most recent first (see `last_view`).
     pub last_views: Vec<last_view::LastView>,
+    /// The words underlined on screen only, by file (see `persist::defined_words`).
+    pub(crate) defined_lists: persist::defined_words::SavedLists,
     /// The files open when PdfCraft last closed, read from the settings for
     /// [`PdfCraftApp::reopen_last_files`].
     pub last_session: last_session::LastSession,

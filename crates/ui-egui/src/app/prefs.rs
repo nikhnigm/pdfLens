@@ -97,6 +97,7 @@ impl PdfCraftApp {
             "reopen_last_session": self.reopen_last_session,
             "restore_last_view": self.restore_last_view,
             "last_views": self.last_views_to_save(),
+            "defined_words": self.defined_lists.to_json(),
             // Kept only while the preference is on.
             "last_session": self.reopen_last_session.then(|| self.session_to_save()),
             "reload_changed_files": self.reload_changed_files,
@@ -262,6 +263,7 @@ impl PdfCraftApp {
             self.restore_last_view = on;
         }
         self.restore_last_views(&v["last_views"]);
+        self.defined_lists = crate::persist::defined_words::SavedLists::from_json(&v["defined_words"]);
         self.last_session = last_session::LastSession::from_json(&v["last_session"]);
         if let Some(on) = v["system_title_bar"].as_bool() {
             self.system_title_bar = on;

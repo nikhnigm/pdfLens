@@ -26,6 +26,8 @@ pub(crate) enum Owner {
     Link { index: usize },
     /// A web or email address written as plain page text (#4207), by its index among the page's.
     TextLink { index: usize },
+    /// An underlined defined word, by its index in the view's list.
+    DefinedWord { word: usize },
     /// A form field's widget, by the field's index in the form and the widget's in the field.
     Field { field: usize, widget: usize },
     /// Prepare Form: a field's widget, to select and move.

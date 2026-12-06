@@ -28,6 +28,7 @@ fn ai_prefs_round_trip() {
         language: "Hindi".into(),
         notice_shown: true,
         voice: Some("hazel".into()),
+        underline: Default::default(),
     };
     let json = app.persist();
     let mut back = PdfCraftApp::new();
@@ -204,6 +205,8 @@ fn failing() -> String {
 }
 
 fn answered(h: &mut Harness<'static, PdfCraftApp>) {
+    // A word defined before is underlined in the document, whose text the page then reads again.
+    crate::support::wait_until(h, "the page text", |app| app.views[0].glyph_screen_rect(0, 10).is_some());
     select_word(h);
     assert!(h.state_mut().execute("ai.define"));
     crate::support::wait_until(h, "the answer", |app| state(app) == Some(DefineState::Answer("Brief.".into())));

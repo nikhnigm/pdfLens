@@ -309,9 +309,14 @@ impl PdfCraftApp {
         }
         // Our own write is not a change on disk to reload (#431).
         self.watch.known_now(id, dest);
+        let old_path = self.session.get(id).and_then(|d| d.path.clone());
         match self.session.mark_saved(id, bytes, Some(dest.to_string())) {
             Ok(()) => {
                 self.forget_recovery(id);
+                // Words underlined on screen only go with the file to its new name.
+                if let Some(old) = old_path {
+                    self.defined_lists.rename(std::path::Path::new(&old), std::path::Path::new(dest));
+                }
                 self.placed_signatures.remove(&id);
                 // The tab in use: `sync_views` brings any other tab of the document up to date.
                 if let Some(doc) = self.session.get(id)

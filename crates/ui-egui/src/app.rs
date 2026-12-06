@@ -148,6 +148,7 @@ impl PdfCraftApp {
             reopen_last_session: false,
             restore_last_view: true,
             last_views: Vec::new(),
+            defined_lists: Default::default(),
             last_session: Default::default(),
             quit_session: None,
             reload_changed_files: true,
