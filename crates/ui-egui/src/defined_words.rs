@@ -58,6 +58,8 @@ pub struct ViewWords {
     seen: Option<u64>,
     /// Read the document again next frame (a word was added or removed).
     stale: bool,
+    /// The underline look changed: redraw the document's underlines in it once the scan is done.
+    restyle: bool,
     /// The file can't take annotations: underlines are on screen only.
     pub(crate) readonly: bool,
     /// Drawn on screen: per page, (word index, rectangle) not covered by an annotation.
@@ -115,23 +117,27 @@ pub(crate) fn paint(ui: &egui::Ui, v: &ViewWords, page: usize, xf: PageXform) {
     let painter = ui.painter();
     for (_, rect) in rects {
         let s = xf.view_rect(*rect);
-        let y = s.bottom() + scale;
-        if look.wavy {
-            let (amp, step) = (1.5 * scale, 2.0 * scale);
-            let mut points = Vec::new();
-            let mut x = s.left();
-            let mut up = true;
-            while x <= s.right() {
-                points.push(Pos2::new(x, if up { y - amp } else { y + amp }));
-                up = !up;
-                x += step;
-            }
-            if points.len() > 1 {
-                painter.add(egui::Shape::line(points, stroke));
-            }
-        } else {
-            painter.line_segment([Pos2::new(s.left(), y), Pos2::new(s.right(), y)], stroke);
-        }
+        underline(painter, s.x_range(), s.bottom() + scale, stroke, look.wavy, scale);
+    }
+}
+
+/// A straight or wavy line from `x.min` to `x.max` at `y`; `scale` is screen points per PDF point.
+pub(crate) fn underline(painter: &egui::Painter, x: egui::Rangef, y: f32, stroke: Stroke, wavy: bool, scale: f32) {
+    if !wavy {
+        painter.line_segment([Pos2::new(x.min, y), Pos2::new(x.max, y)], stroke);
+        return;
+    }
+    let (amp, step) = (1.5 * scale, 2.0 * scale);
+    let mut points = Vec::new();
+    let mut at = x.min;
+    let mut up = true;
+    while at <= x.max {
+        points.push(Pos2::new(at, if up { y - amp } else { y + amp }));
+        up = !up;
+        at += step;
+    }
+    if points.len() > 1 {
+        painter.add(egui::Shape::line(points, stroke));
     }
 }
 
@@ -224,6 +230,56 @@ impl PdfCraftApp {
         }
         for w in finished {
             self.write_underlines(i, w);
+        }
+        self.restyle_if_due(i);
+    }
+
+    /// Change the underline settings: with saving turned on, the words only drawn on screen are
+    /// written into their documents; with a new look, the documents' underlines are redrawn in it.
+    pub fn set_underline_prefs(&mut self, prefs: crate::ai_define::UnderlinePrefs) {
+        let old = std::mem::replace(&mut self.ai.underline, prefs);
+        let new_look = (old.color, old.wavy, old.medium) != (prefs.color, prefs.wavy, prefs.medium);
+        let start_saving = prefs.on && prefs.save && !old.save;
+        for i in 0..self.views.len() {
+            let Some(view) = self.views.get_mut(i) else { continue };
+            let v = &mut view.defined;
+            if new_look {
+                v.restyle = true;
+            }
+            if start_saving && !v.readonly && !v.screen.is_empty() {
+                let words = std::mem::take(&mut v.screen);
+                v.pending.extend(words);
+                v.stale = true;
+                self.remember_screen_words(i);
+            }
+        }
+    }
+
+    /// Redraw view `i`'s saved underlines in the current look, as one undoable step: when it is
+    /// the active view, its scan is done, and no button is held (a colour being dragged).
+    fn restyle_if_due(&mut self, i: usize) {
+        let held = self.ctx.as_ref().is_some_and(|c| c.input(|input| input.pointer.any_down()));
+        if self.active != Some(i) || held || !self.ai.underline.on {
+            return;
+        }
+        let Some(view) = self.views.get(i) else { return };
+        let v = &view.defined;
+        if !v.restyle || v.scan.is_some() || !v.pending.is_empty() {
+            return;
+        }
+        let Some(doc) = self.session.get(view.id) else { return };
+        let words: Vec<(String, Occurrences)> = v
+            .words
+            .iter()
+            .filter(|w| v.tagged.iter().any(|t| t.phrase == w.phrase))
+            .filter_map(|w| v.occ.get(&w.phrase).map(|o| (w.phrase.clone(), o.clone())))
+            .collect();
+        let edit = (!v.readonly).then(|| dw::restyle_edit(&doc.info.annotations, self.ai.underline.look(), &doc.info, &words)).flatten();
+        if let Some(view) = self.views.get_mut(i) {
+            view.defined.restyle = false;
+        }
+        if let Some(edit) = edit {
+            self.apply_edit(edit);
         }
     }
 

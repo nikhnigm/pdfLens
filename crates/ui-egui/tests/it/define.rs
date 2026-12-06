@@ -476,6 +476,69 @@ fn ai_preferences_offer_the_pronunciation_voice() {
     assert_eq!(said.lock().unwrap()[0], ("Pronunciation".to_owned(), Some("david".to_owned())), "English answers: an English voice");
 }
 
+/// Opens Preferences ▸ AI with Define on.
+fn ai_preferences(h: &mut Harness<'static, PdfCraftApp>) {
+    assert!(h.state_mut().execute("ai.define"));
+    h.state_mut().ai.enabled = true;
+    h.state_mut().ai.notice_shown = true;
+    h.run_steps(3);
+}
+
+#[test]
+fn ai_preferences_offer_the_underline_settings() {
+    use egui::accesskit::{Role, Toggled};
+    let mut h = harness(false);
+    ai_preferences(&mut h);
+    for switch in ["Underline defined words", "Save underlines in the PDF"] {
+        assert_eq!(h.get_by_role_and_label(Role::Switch, switch).accesskit_node().toggled(), Some(Toggled::True), "{switch}");
+    }
+    assert!(h.query_by_label("Underline look").is_some(), "the row");
+    assert_eq!(h.get_by_role_and_label(Role::ComboBox, "Style").value().as_deref(), Some("Solid"));
+    assert_eq!(h.get_by_role_and_label(Role::ComboBox, "Thickness").value().as_deref(), Some("Thin"));
+    for swatch in ["Blue", "Green", "Orange", "Purple", "Yellow", "Custom…"] {
+        assert!(h.query_by_label(swatch).is_some(), "{swatch}");
+    }
+    h.get_by_label("Green").click();
+    h.run_steps(2);
+    assert_eq!(h.state().ai.underline.color, [0x1E, 0x9E, 0x6A]);
+    h.get_by_role_and_label(Role::Switch, "Save underlines in the PDF").click();
+    h.run_steps(2);
+    assert!(!h.state().ai.underline.save);
+}
+
+#[test]
+fn changing_the_look_restyles_saved_underlines() {
+    let mut h = harness(true);
+    answered(&mut h);
+    let kinds = |app: &PdfCraftApp| -> Vec<(String, Option<String>)> {
+        let doc = app.session.get(app.views[0].id).expect("open");
+        doc.info.annotations.iter().map(|a| (a.subtype.clone(), a.subject.clone())).collect()
+    };
+    crate::support::wait_until(&mut h, "the underline", |app| !kinds(app).is_empty());
+    assert_eq!(kinds(h.state()), [("Underline".to_owned(), Some("Defined word: ephemeral".to_owned()))]);
+    let mut wavy = h.state().ai.underline;
+    wavy.wavy = true;
+    h.state_mut().set_underline_prefs(wavy);
+    crate::support::wait_until(&mut h, "the squiggly", |app| kinds(app).first().is_some_and(|k| k.0 == "Squiggly"));
+    assert_eq!(kinds(h.state()), [("Squiggly".to_owned(), Some("Defined word: ephemeral".to_owned()))]);
+    h.state_mut().undo();
+    crate::support::wait_until(&mut h, "one step back", |app| kinds(app) == [("Underline".to_owned(), Some("Defined word: ephemeral".to_owned()))]);
+}
+
+#[test]
+fn turning_saving_on_writes_the_on_screen_underlines() {
+    let mut h = harness(true);
+    h.state_mut().ai.underline.save = false;
+    answered(&mut h);
+    crate::support::wait_until(&mut h, "the underline on screen", |app| app.is_defined(0, "ephemeral") && !app.defined_scanning(0));
+    let annotations = |app: &PdfCraftApp| app.session.get(app.views[0].id).map_or(0, |d| d.info.annotations.len());
+    assert_eq!(annotations(h.state()), 0);
+    let mut save = h.state().ai.underline;
+    save.save = true;
+    h.state_mut().set_underline_prefs(save);
+    crate::support::wait_until(&mut h, "the annotation", |app| annotations(app) == 1);
+}
+
 /// A chosen voice that has since been uninstalled: Automatic speaks, and Preferences says so.
 #[test]
 fn a_missing_saved_voice_is_noted_in_preferences() {

@@ -49,7 +49,7 @@ impl Default for AiPrefs {
 }
 
 /// Preferences ▸ AI: underlining the words Define looked up, wherever they appear.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UnderlinePrefs {
     /// Underline defined words at all.
     pub on: bool,
@@ -79,7 +79,7 @@ impl UnderlinePrefs {
         }
     }
 
-    fn to_json(&self) -> Value {
+    fn to_json(self) -> Value {
         let [r, g, b] = self.color;
         json!({ "on": self.on, "color": format!("#{r:02X}{g:02X}{b:02X}"), "wavy": self.wavy, "medium": self.medium, "save": self.save })
     }

@@ -989,6 +989,7 @@ fn card_ai(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &mut PrefS
     }
     field(ui, ctx, tl!("Answer language"), &mut app.ai.language, "English");
     ai_voice_rows(ui, app, ctx, t);
+    ai_underline_rows(ui, app, ctx, t);
     let saved = app.ai_cache.len();
     ui.horizontal(|ui| {
         ui.add_space(AI_LABEL_WIDTH);
@@ -1063,6 +1064,90 @@ fn ai_voice_rows(ui: &mut egui::Ui, app: &mut PdfCraftApp, ctx: &mut PrefSearchC
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
     }
     ui.add_space(AI_ROW_GAP);
+}
+
+/// The underline colours offered, named, then Custom….
+const UNDERLINE_SWATCHES: [(&str, [u8; 3]); 5] = [
+    ("Blue", [0x1B, 0x63, 0xE0]),
+    ("Green", [0x1E, 0x9E, 0x6A]),
+    ("Orange", [0xD9, 0x48, 0x0F]),
+    ("Purple", [0x9C, 0x36, 0xB5]),
+    ("Yellow", [0xE8, 0xB1, 0x0C]),
+];
+
+/// Preferences ▸ AI: underlining defined words, the underline's look (colour, style, thickness,
+/// shown on a sample word) and whether it is saved in the PDF.
+fn ai_underline_rows(ui: &mut egui::Ui, app: &mut PdfCraftApp, ctx: &mut PrefSearchContext, t: &Tokens) {
+    let mut u = app.ai.underline;
+    let switch = |ui: &mut egui::Ui, ctx: &mut PrefSearchContext, on: &mut bool, label: &str, hint: &str| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            crate::hotbar::toggle_switch(ui, on, label, t);
+            ctx.label(ui, label, theme::regular(14.0), t.text);
+        });
+        ai_hint(ui, ctx, hint, t);
+        ui.add_space(AI_ROW_GAP);
+    };
+    switch(ui, ctx, &mut u.on, tl!("Underline defined words"), tl!("Every place a defined word appears"));
+    if u.on {
+        ai_row(ui, ctx, tl!("Underline look"), t, |ui, _| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (name, rgb) in UNDERLINE_SWATCHES {
+                let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), egui::Sense::click());
+                let chosen = u.color == rgb;
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, chosen, tl!(name)));
+                let [r, g, b] = rgb;
+                ui.painter().circle_filled(rect.center(), 9.0, egui::Color32::from_rgb(r, g, b));
+                if chosen || resp.hovered() {
+                    ui.painter().circle_stroke(rect.center(), 11.0, egui::Stroke::new(1.5, if chosen { t.text } else { t.border }));
+                }
+                if crate::theme::hand(resp).on_hover_text(tl!(name)).clicked() {
+                    u.color = rgb;
+                }
+            }
+            let custom = !UNDERLINE_SWATCHES.iter().any(|(_, c)| *c == u.color);
+            let picker = egui::color_picker::color_edit_button_srgb(ui, &mut u.color);
+            picker.widget_info(|| egui::WidgetInfo::selected(egui::Role::ColorWell, true, custom, tl!("Custom…")));
+            picker.on_hover_text(tl!("Custom…"));
+        });
+        ai_row(ui, ctx, tl!("Style"), t, |ui, label| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let styles = [(false, tl!("Solid")), (true, tl!("Wavy"))];
+            let current = if u.wavy { tl!("Wavy") } else { tl!("Solid") };
+            let combo = craft_ui::ComboBox::from_id_salt("ai-underline-style").selected_text(current).width(110.0).show_ui(ui, |ui| {
+                for (wavy, name) in styles {
+                    if ui.selectable_label(u.wavy == wavy, name).clicked() {
+                        u.wavy = wavy;
+                        ui.close();
+                    }
+                }
+            });
+            combo.response.labelled_by(label);
+            ui.add_space(8.0);
+            let thickness = ui.label(RichText::new(tl!("Thickness")).font(theme::regular(14.0)).color(t.text)).id;
+            let current = if u.medium { tl!("Medium") } else { tl!("Thin") };
+            let combo = craft_ui::ComboBox::from_id_salt("ai-underline-width").selected_text(current).width(110.0).show_ui(ui, |ui| {
+                for (medium, name) in [(false, tl!("Thin")), (true, tl!("Medium"))] {
+                    if ui.selectable_label(u.medium == medium, name).clicked() {
+                        u.medium = medium;
+                        ui.close();
+                    }
+                }
+            });
+            combo.response.labelled_by(thickness);
+            // The look, on a sample word.
+            ui.add_space(8.0);
+            let sample = ui.label(egui::RichText::new("Foucault").font(theme::regular(14.0)).color(t.text));
+            let [r, g, b] = u.color;
+            let look = u.look();
+            let stroke = egui::Stroke::new(look.width, egui::Color32::from_rgb(r, g, b));
+            crate::defined_words::underline(ui.painter(), sample.rect.x_range(), sample.rect.bottom() + 1.0, stroke, u.wavy, 1.0);
+        });
+    }
+    switch(ui, ctx, &mut u.save, tl!("Save underlines in the PDF"), tl!("Written as Underline annotations on Ctrl+S"));
+    if u != app.ai.underline {
+        app.set_underline_prefs(u);
+    }
 }
 
 /// Preferences ▸ AI: the label column, the gap between rows and the controls' height.

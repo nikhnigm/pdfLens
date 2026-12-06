@@ -29,3 +29,11 @@ _Avoid_: Accent, speaker, TTS voice
 **Read aloud**:
 Speaking longer document text, such as a paragraph or a page. Not part of Define.
 _Avoid_: Pronounce, text to speech
+
+**Defined word**:
+A word or phrase of one to three words the user has looked up with Define in a document, kept with its meaning so every place it appears can be underlined and its card opened again.
+_Avoid_: Glossary entry, vocabulary word, looked-up word
+
+**Defined-word underline**:
+The line under each place a defined word appears: drawn on screen only, or saved in the PDF as an Underline (Solid) or Squiggly (Wavy) annotation tagged `Defined word: <phrase>` with the meaning as its text.
+_Avoid_: Highlight, link, markup (for the overlay)
