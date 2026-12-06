@@ -513,6 +513,8 @@ enum Choice {
     Pronounce,
     Copy(String),
     Settings,
+    /// Underline the word everywhere, with this meaning, or remove its underlines.
+    Underline(String),
 }
 
 /// A quiet 28 × 28 icon button: grey until hovered, then the text colour on a hover wash.
@@ -591,6 +593,8 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
     if let Some((view, word, answer)) = answered {
         app.define_succeeded(view, &word, &answer);
     }
+    // The underline toggle: with underlining on, whether the word is underlined, and how often.
+    let underline = app.define_popup.as_ref().filter(|_| app.ai.underline.on).map(|p| app.defined_count(p.view, &p.word));
     let Some(popup) = app.define_popup.as_mut() else { return };
     let t = Tokens::get(ctx);
     let screen = ctx.content_rect();
@@ -729,6 +733,23 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
                     if quiet_button(ui, copy, id.with("copy"), icon, tip, tint).clicked() {
                         choice = Some(Choice::Copy(answer.clone()));
                     }
+                    // Underline every place the word appears, or take the underlines away; lit while
+                    // they are there.
+                    if let Some(defined) = underline {
+                        let toggle = Rect::from_min_size(pos2(copy.right() + 4.0, copy.top()), Vec2::splat(ICON_BUTTON));
+                        let (tip, tint) = match defined {
+                            Some(n) => {
+                                ui.painter().rect_filled(toggle, CornerRadius::same(6), t.accent_soft);
+                                let n = n.to_string();
+                                let tip = crate::i18n::fmt(tl!("Remove underline from all {n} \"{word}\""), &[("n", &n), ("word", &popup.word)]);
+                                (tip, Some(t.accent_text))
+                            }
+                            None => (crate::i18n::fmt(tl!("Underline every \"{word}\""), &[("word", &popup.word)]), None),
+                        };
+                        if quiet_button(ui, toggle, id.with("underline"), "underline", &tip, tint).clicked() {
+                            choice = Some(Choice::Underline(answer.clone()));
+                        }
+                    }
                     let gear = Rect::from_min_size(pos2(close.left(), copy.top()), Vec2::splat(ICON_BUTTON));
                     if quiet_button(ui, gear, id.with("settings"), "settings", tl!("Model settings"), None).clicked() {
                         choice = Some(Choice::Settings);
@@ -802,6 +823,15 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
         Some(Choice::Settings) => {
             app.define_popup = None;
             app.open_ai_preferences();
+        }
+        Some(Choice::Underline(meaning)) => {
+            let (view, word) = (popup.view, popup.word.clone());
+            let cached = pdfcraft_ai::Answer { respelling: popup.respelling.clone(), meaning }.to_cached();
+            if app.is_defined(view, &word) {
+                app.remove_defined_with_notice(view, Some(&word));
+            } else {
+                app.underline_word(view, &word, cached);
+            }
         }
         None => {}
     }

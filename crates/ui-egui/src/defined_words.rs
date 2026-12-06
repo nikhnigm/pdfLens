@@ -11,12 +11,13 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
-use egui::{Pos2, Rect, Stroke};
+use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use pdfcraft_engine::defined_words::{self as dw, Look, Occurrences, Tagged};
 
-use crate::PdfCraftApp;
 use crate::canvas::PageXform;
 use crate::persist::defined_words::WordEntry;
+use crate::theme::{self, Tokens};
+use crate::{PdfCraftApp, icons};
 
 /// What the scan thread reports.
 enum ScanMsg {
@@ -302,7 +303,6 @@ impl PdfCraftApp {
 
     /// Remove the underlines of `phrase` (of every word, for `None`) in view `i`: the document's in
     /// one undoable edit, the on-screen ones from the list. Returns the on-screen entries removed.
-    #[expect(dead_code, reason = "the defined-words list uses it")]
     pub(crate) fn remove_defined(&mut self, i: usize, phrase: Option<&str>) -> Vec<WordEntry> {
         let wanted = phrase.and_then(dw::normalize);
         if phrase.is_some() && wanted.is_none() {
@@ -328,7 +328,6 @@ impl PdfCraftApp {
     }
 
     /// Put back on-screen words a removal took (the Undo of its notice).
-    #[expect(dead_code, reason = "the defined-words list uses it")]
     pub(crate) fn restore_screen_words(&mut self, i: usize, words: Vec<WordEntry>) {
         for w in words {
             self.keep_on_screen(i, w);
@@ -350,6 +349,35 @@ impl PdfCraftApp {
             .collect()
     }
 
+    /// How many times `phrase` appears in view `i`, when it is a defined word there.
+    pub(crate) fn defined_count(&self, i: usize, phrase: &str) -> Option<usize> {
+        let phrase = dw::normalize(phrase)?;
+        let v = &self.views.get(i)?.defined;
+        v.index_of(&phrase)?;
+        Some(v.occurrences(&phrase).map_or(0, Occurrences::count))
+    }
+
+    /// Remove `phrase`'s underlines (every word's, for `None`) in view `i`; on-screen ones it took
+    /// are said in the notice with an Undo that puts them back. The document's come back with Ctrl+Z.
+    pub(crate) fn remove_defined_with_notice(&mut self, i: usize, phrase: Option<&str>) {
+        let removed = self.remove_defined(i, phrase);
+        if removed.is_empty() {
+            return;
+        }
+        let Some(id) = self.views.get(i).map(|v| v.id) else { return };
+        self.notify(tl!("Underlines removed"));
+        self.toast_undo = Some((id, removed));
+    }
+
+    /// The notice's Undo: put back the on-screen words its removal took.
+    pub(crate) fn undo_defined_removal(&mut self) {
+        let Some((id, words)) = self.toast_undo.take() else { return };
+        if let Some(i) = self.views.iter().position(|v| v.id == id) {
+            self.restore_screen_words(i, words);
+        }
+        self.toast = None;
+    }
+
     /// Whether `phrase` is a defined word in view `i`.
     pub fn is_defined(&self, i: usize, phrase: &str) -> bool {
         dw::normalize(phrase).is_some_and(|p| self.views.get(i).is_some_and(|v| v.defined.index_of(&p).is_some()))
@@ -361,7 +389,6 @@ impl PdfCraftApp {
     }
 
     /// The first page after the current one (wrapping) where `phrase` appears in view `i`.
-    #[expect(dead_code, reason = "the defined-words list uses it")]
     pub(crate) fn next_defined_page(&self, i: usize, phrase: &str) -> Option<usize> {
         let view = self.views.get(i)?;
         let pages: Vec<usize> = view.defined.occurrences(phrase)?.pages.keys().copied().collect();
@@ -405,5 +432,189 @@ fn start_scan(doc: &pdfcraft_engine::Document, phrases: Vec<String>, ctx: Option
             log::warn!("could not scan for defined words: {e}");
             None
         }
+    }
+}
+
+/// What a click in the list asks for.
+enum ListAction {
+    Jump(String),
+    Remove(String),
+    RemoveAll,
+}
+
+/// The mode bar's "Defined words" button, with the count of the active document's words, and the
+/// list it opens under it.
+pub(crate) fn top_bar_button(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    let t = Tokens::get(ui.ctx());
+    let active = app.active;
+    let count = active.and_then(|i| app.views.get(i)).map_or(0, |v| v.defined.words.len());
+    let resp = icons::button(ui, "book-a", 32.0, false, tl!("Defined words"));
+    if count > 0 {
+        let text = count.to_string();
+        let galley = ui.painter().layout_no_wrap(text, theme::semibold(10.0), Color32::WHITE);
+        let width = (galley.size().x + 8.0).max(16.0);
+        let badge = Rect::from_min_size(pos2(resp.rect.right() - 2.0 - width, resp.rect.top() + 1.0), vec2(width, 16.0));
+        ui.painter().rect_filled(badge, CornerRadius::same(8), t.accent);
+        ui.painter().galley(badge.center() - galley.size() / 2.0, galley, Color32::WHITE);
+    }
+    let id = ui.make_persistent_id("defined-words-list");
+    if resp.clicked() {
+        egui::Popup::toggle_id(ui.ctx(), id);
+    }
+    let Some(i) = active else { return };
+    let mut action = None;
+    egui::Popup::new(id, ui.ctx().clone(), egui::PopupAnchor::ParentRect(resp.rect), ui.layer_id())
+        .open_memory(None)
+        .kind(egui::PopupKind::Popup)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .align(egui::RectAlign::BOTTOM_END)
+        .width(LIST_WIDTH)
+        .frame(egui::Frame::popup(ui.style()).inner_margin(0).fill(t.card).corner_radius(CornerRadius::same(10)))
+        .show(|ui| {
+            action = list_popover(app, i, ui);
+            if matches!(action, Some(ListAction::Jump(_))) {
+                ui.close();
+            }
+        });
+    match action {
+        Some(ListAction::Jump(phrase)) => {
+            if let Some(page) = app.next_defined_page(i, &phrase)
+                && let Some(view) = app.views.get_mut(i)
+            {
+                view.go_to_page(page);
+            }
+        }
+        Some(ListAction::Remove(phrase)) => app.remove_defined_with_notice(i, Some(&phrase)),
+        Some(ListAction::RemoveAll) => app.remove_defined_with_notice(i, None),
+        None => {}
+    }
+}
+
+/// The list's width.
+const LIST_WIDTH: f32 = 340.0;
+/// A row's height.
+const ROW: f32 = 36.0;
+
+/// The list of view `i`'s defined words: each with how often it appears, a click to go to its next
+/// place and ✕ (shown on hover) to remove it; then where the underlines live and Remove all.
+fn list_popover(app: &PdfCraftApp, i: usize, ui: &mut egui::Ui) -> Option<ListAction> {
+    let t = Tokens::get(ui.ctx());
+    let words = app.defined_words(i);
+    let view = app.views.get(i)?;
+    let v = &view.defined;
+    let mut action = None;
+    ui.set_width(LIST_WIDTH);
+    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+    // Header: the title and the count.
+    let (head, _) = ui.allocate_exact_size(vec2(LIST_WIDTH, 34.0), Sense::hover());
+    let title = ui.painter().layout_no_wrap(tl!("Defined words").to_owned(), theme::semibold(14.0), t.text);
+    let title_at = pos2(head.left() + 16.0, head.top() + 12.0);
+    let title_w = title.size().x;
+    ui.painter().galley(title_at, title, t.text);
+    if !words.is_empty() {
+        ui.painter().text(
+            pos2(title_at.x + title_w + 6.0, title_at.y),
+            Align2::LEFT_TOP,
+            words.len().to_string(),
+            theme::regular(14.0),
+            t.text_faint,
+        );
+    }
+    if words.is_empty() {
+        egui::Frame::NONE.inner_margin(egui::Margin { left: 16, right: 16, top: 8, bottom: 20 }).show(ui, |ui| {
+            ui.set_width(LIST_WIDTH - 32.0);
+            ui.add(egui::Label::new(
+                egui::RichText::new(tl!(
+                    "No words underlined yet. Select a word and choose Define — it and every other place it appears get underlined."
+                ))
+                .font(theme::regular(13.0))
+                .color(t.text_muted),
+            ));
+        });
+        return None;
+    }
+    let accent = v.look.map_or(t.accent, |l| {
+        let [r, g, b] = l.color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+        Color32::from_rgb(r, g, b)
+    });
+    for (k, (phrase, n, pages)) in words.iter().enumerate() {
+        let (row, resp) = ui.allocate_exact_size(vec2(LIST_WIDTH, ROW), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, phrase));
+        let x = Rect::from_center_size(pos2(row.right() - 8.0 - 12.0, row.center().y), vec2(24.0, 24.0));
+        let x_resp = ui.interact(x, ui.scope_id().with(("remove", k)), Sense::click());
+        let remove_label = crate::i18n::fmt(tl!("Remove \"{word}\""), &[("word", phrase)]);
+        x_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &remove_label));
+        let hot = resp.hovered() || x_resp.hovered();
+        if hot {
+            ui.painter().rect_filled(row, CornerRadius::ZERO, t.hover);
+        }
+        let word = ui.painter().layout_no_wrap(phrase.clone(), theme::regular(14.0), t.text);
+        let word_at = pos2(row.left() + 16.0, row.center().y - word.size().y / 2.0);
+        let word_w = word.size().x;
+        ui.painter().galley(word_at, word, t.text);
+        let base = word_at.y + 17.0;
+        ui.painter().line_segment([pos2(word_at.x, base), pos2(word_at.x + word_w, base)], Stroke::new(1.0, accent));
+        let count = count_text(*n, *pages, v.occurrences(phrase).and_then(|o| o.pages.keys().next().copied()));
+        let galley = ui.painter().layout_no_wrap(count.clone(), theme::regular(12.0), t.text_faint);
+        let count_rect = Rect::from_min_size(pos2(x.left() - 8.0 - galley.size().x, row.center().y - galley.size().y / 2.0), galley.size());
+        ui.painter().galley(count_rect.min, galley, t.text_faint);
+        ui.interact(count_rect, ui.scope_id().with(("count", k)), Sense::hover())
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &count));
+        if hot {
+            if x_resp.hovered() {
+                ui.painter().rect_filled(x, CornerRadius::same(5), t.pressed);
+            }
+            icons::paint(ui, x, "x", 14.0, if x_resp.hovered() { t.text } else { t.text_faint });
+        }
+        if x_resp.clicked() {
+            action = Some(ListAction::Remove(phrase.clone()));
+        } else if resp.clicked() {
+            action = Some(ListAction::Jump(phrase.clone()));
+        }
+        theme::hand(resp);
+        theme::hand(x_resp).on_hover_text(&remove_label);
+    }
+    // Footer: where the underlines live, and Remove all.
+    let (line, _) = ui.allocate_exact_size(vec2(LIST_WIDTH, 1.0), Sense::hover());
+    ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, t.divider));
+    let status = if v.readonly {
+        tl!("Shown in PdfLens only — this file can't be changed")
+    } else if app.ai.underline.save {
+        tl!("Saved in the PDF on Ctrl+S")
+    } else {
+        tl!("Shown in PdfLens only")
+    };
+    egui::Frame::NONE.inner_margin(egui::Margin { left: 16, right: 10, top: 8, bottom: 10 }).show(ui, |ui| {
+        ui.set_width(LIST_WIDTH - 26.0);
+        ui.horizontal(|ui| {
+            ui.add(egui::Label::new(egui::RichText::new(status).font(theme::regular(12.0)).color(t.text_faint)).truncate());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let button = egui::Button::new(egui::RichText::new(tl!("Remove all")).font(theme::regular(12.5)).color(t.text))
+                    .corner_radius(CornerRadius::same(14))
+                    .stroke(Stroke::new(1.0, t.border))
+                    .fill(Color32::TRANSPARENT);
+                if ui.add(button).clicked() {
+                    action = Some(ListAction::RemoveAll);
+                }
+            });
+        });
+    });
+    action
+}
+
+/// "{n} on {pages} pages", or "1 on page {page}" / "{n} on page {page}" on one page (`first`,
+/// 0-based).
+fn count_text(n: usize, pages: usize, first: Option<usize>) -> String {
+    let n_text = n.to_string();
+    match (pages, first) {
+        (1, Some(page)) => {
+            let page = (page + 1).to_string();
+            if n == 1 {
+                crate::i18n::fmt(tl!("1 on page {page}"), &[("page", &page)])
+            } else {
+                crate::i18n::fmt(tl!("{n} on page {page}"), &[("n", &n_text), ("page", &page)])
+            }
+        }
+        _ => crate::i18n::fmt(tl!("{n} on {pages} pages"), &[("n", &n_text), ("pages", &pages.to_string())]),
     }
 }

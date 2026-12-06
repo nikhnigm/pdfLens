@@ -536,6 +536,8 @@ pub struct PdfCraftApp {
     /// Search query for the Pin a tool selection dialog.
     pub pin_tool_search: String,
     pub toast: Option<(String, f64)>,
+    /// The on-screen defined words the toast's removal took, by document: its Undo puts them back.
+    pub(crate) toast_undo: Option<(pdfcraft_engine::DocId, Vec<persist::defined_words::WordEntry>)>,
     /// The form script message the toast shows now, if it shows one: drawn with its title and
     /// icon (#4293).
     pub toast_script: Option<pdfcraft_engine::js::Message>,

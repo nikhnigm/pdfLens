@@ -587,6 +587,7 @@ pub fn toast(app: &mut PdfCraftApp, ctx: &egui::Context) {
     if now - start > 3.5 {
         app.toast = None;
         app.toast_script = None;
+        app.toast_undo = None;
         // Shown its time: a left-out count it said is done.
         app.toast_dropped = 0;
         if app.next_script_message() {
@@ -603,6 +604,9 @@ pub fn toast(app: &mut PdfCraftApp, ctx: &egui::Context) {
     // A running batch keeps its toast up (poll_ocr re-notifies), so it can carry the one
     // control a long job needs: Cancel — the file in flight finishes, the rest are not run.
     let batch_running = app.ocr_batch.is_some();
+    // A removal of on-screen underlines can be taken back from its notice.
+    let undoable = app.toast_undo.is_some();
+    let mut undo = false;
     egui::Area::new(egui::Id::unique("toast"))
         .order(egui::Order::Tooltip)
         .pivot(Align2::CENTER_BOTTOM)
@@ -625,6 +629,9 @@ pub fn toast(app: &mut PdfCraftApp, ctx: &egui::Context) {
                             if batch_running && ui.small_button(crate::i18n::t("Cancel")).clicked() {
                                 app.cancel_ocr_batch();
                             }
+                            if undoable && ui.small_button(crate::i18n::t("Undo")).clicked() {
+                                undo = true;
+                            }
                         });
                     };
                     match script {
@@ -645,6 +652,9 @@ pub fn toast(app: &mut PdfCraftApp, ctx: &egui::Context) {
                     }
                 });
         });
+    if undo {
+        app.undo_defined_removal();
+    }
     ctx.request_repaint_after(std::time::Duration::from_millis(100));
 }
 

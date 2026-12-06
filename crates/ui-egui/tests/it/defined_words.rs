@@ -2,19 +2,44 @@
 
 use egui::{Event, Modifiers, PointerButton};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use pdfcraft_ai::{ProviderConfig, ProviderKind};
 use pdfcraft_ui_egui::{DefineState, PdfCraftApp};
 
 /// One 300×400 page: "ephemeral" on the first line and "Ephemeral" on the second.
 fn fixture() -> Vec<u8> {
-    let body = "BT /F1 14 Tf 40 350 Td (It was an ephemeral joy.) Tj 0 -30 Td (Ephemeral, then gone.) Tj ET";
-    let objs = [
+    pdf(&[&["It was an ephemeral joy.", "Ephemeral, then gone."]])
+}
+
+/// "Ephemeral" once on page 1, "Foucault" on pages 1 and 2.
+fn book() -> Vec<u8> {
+    pdf(&[&["Ephemeral fame met Foucault."], &["Critics read Foucault."]])
+}
+
+/// 300×400 pages showing `pages[i]`'s lines in 14 pt Helvetica from near the top, 30 pt apart.
+fn pdf(pages: &[&[&str]]) -> Vec<u8> {
+    let n = pages.len();
+    let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect();
+    let mut objs = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
-        format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len()),
+        format!("<< /Type /Pages /Kids [{}] /Count {n} >>", kids.join(" ")),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
     ];
+    for (i, lines) in pages.iter().enumerate() {
+        objs.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents {} 0 R /Resources << /Font << /F1 3 0 R >> >> >>",
+            5 + 2 * i
+        ));
+        let mut body = String::from("BT /F1 14 Tf 40 350 Td");
+        for (j, line) in lines.iter().enumerate() {
+            if j > 0 {
+                body.push_str(" 0 -30 Td");
+            }
+            body.push_str(&format!(" ({line}) Tj"));
+        }
+        body.push_str(" ET");
+        objs.push(format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len()));
+    }
     let mut out = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
     for (i, o) in objs.iter().enumerate() {
@@ -37,10 +62,15 @@ fn echo() -> String {
 
 /// The app on the fixture, Define on, with `prefs` applied to the underline settings.
 fn harness(prefs: impl FnOnce(&mut pdfcraft_ui_egui::AiPrefs) + 'static) -> Harness<'static, PdfCraftApp> {
+    harness_on(fixture(), prefs)
+}
+
+/// The app on `bytes`, Define on, with `prefs` applied to the underline settings.
+fn harness_on(bytes: Vec<u8>, prefs: impl FnOnce(&mut pdfcraft_ui_egui::AiPrefs) + 'static) -> Harness<'static, PdfCraftApp> {
     let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
         let mut app = PdfCraftApp::new();
         app.set_option("language", "en").unwrap();
-        app.open_bytes("text.pdf", None, fixture()).expect("opens");
+        app.open_bytes("text.pdf", None, bytes).expect("opens");
         app.ai.enabled = true;
         app.ai.provider = ProviderConfig { kind: ProviderKind::Custom, custom: echo(), ..ProviderConfig::default() };
         prefs(&mut app.ai);
@@ -53,10 +83,19 @@ fn harness(prefs: impl FnOnce(&mut pdfcraft_ui_egui::AiPrefs) + 'static) -> Harn
 
 /// Defines "ephemeral" (glyphs 10 to 18 of the first line) and waits for the answer.
 fn define(h: &mut Harness<'static, PdfCraftApp>) {
-    h.state_mut().views[0].select_text(0, 10, 18);
+    define_glyphs(h, 10, 18);
+}
+
+/// Defines glyphs `from` to `to` of page 1 and waits for the answer and its underlines.
+fn define_glyphs(h: &mut Harness<'static, PdfCraftApp>, from: usize, to: usize) {
+    // A word defined before changed the document, whose text the page then reads again.
+    crate::support::wait_until(h, "the page text", |app| app.views[0].glyph_screen_rect(0, to).is_some());
+    h.state_mut().define_popup = None;
+    h.state_mut().views[0].select_text(0, from, to);
     h.run_steps(3);
     assert!(h.state_mut().execute("ai.define"));
     crate::support::wait_until(h, "the answer", |app| state(app) == Some(DefineState::Answer("Brief.".into())));
+    crate::support::wait_until(h, "the scan", |app| !app.defined_scanning(0));
 }
 
 fn state(app: &PdfCraftApp) -> Option<DefineState> {
@@ -137,4 +176,114 @@ fn underline_off_draws_and_adds_nothing() {
     assert!(subjects(h.state()).is_empty());
     assert!(h.state().defined_words(0).is_empty());
     assert!(!dirty(h.state()));
+}
+
+/// Defines "Foucault" and "Ephemeral" in [`book`].
+fn define_both(h: &mut Harness<'static, PdfCraftApp>) {
+    define_glyphs(h, 19, 26);
+    define_glyphs(h, 0, 8);
+    crate::support::wait_until(h, "both words", |app| app.defined_words(0).len() == 2);
+}
+
+/// With PDFCRAFT_DEFINE_SHOTS=<folder>, saves the window in both themes as `<name>-<theme>.png`, to
+/// look at.
+fn shots(h: &mut Harness<'static, PdfCraftApp>, name: &str) {
+    let Ok(dir) = std::env::var("PDFCRAFT_DEFINE_SHOTS") else { return };
+    let _gpu = crate::gpu();
+    for theme in ["light", "dark"] {
+        h.state_mut().set_option("theme", theme).unwrap();
+        h.run_steps(3);
+        h.render().unwrap().save(std::path::Path::new(&dir).join(format!("{name}-{theme}.png"))).unwrap();
+    }
+}
+
+fn click_label(h: &mut Harness<'static, PdfCraftApp>, label: &str) {
+    h.get_by_label(label).click();
+    h.run_steps(3);
+}
+
+#[test]
+fn the_card_toggle_removes_and_restores() {
+    let mut h = harness_on(book(), |_| {});
+    define_glyphs(&mut h, 19, 26);
+    crate::support::wait_until(&mut h, "the underlines", |app| app.defined_words(0) == [("foucault".to_string(), 2, 2)]);
+    h.run_steps(2);
+    shots(&mut h, "defined-card");
+    click_label(&mut h, "Remove underline from all 2 \"Foucault\"");
+    crate::support::wait_until(&mut h, "no words", |app| app.defined_words(0).is_empty());
+    click_label(&mut h, "Underline every \"Foucault\"");
+    crate::support::wait_until(&mut h, "the words back", |app| app.defined_words(0) == [("foucault".to_string(), 2, 2)]);
+}
+
+#[test]
+fn the_list_shows_words_and_removes_them() {
+    let mut h = harness_on(book(), |_| {});
+    define_both(&mut h);
+    h.state_mut().define_popup = None;
+    click_label(&mut h, "Defined words");
+    assert!(h.query_by_label("foucault").is_some() && h.query_by_label("ephemeral").is_some());
+    assert!(h.query_by_label("2 on 2 pages").is_some());
+    assert!(h.query_by_label("1 on page 1").is_some());
+    h.get_by_label("ephemeral").hover();
+    h.run_steps(2);
+    shots(&mut h, "defined-list");
+    click_label(&mut h, "Remove \"foucault\"");
+    crate::support::wait_until(&mut h, "one word", |app| app.defined_words(0).len() == 1);
+    h.run_steps(2);
+    assert!(h.query_by_label("foucault").is_none());
+    click_label(&mut h, "Remove all");
+    crate::support::wait_until(&mut h, "no words", |app| app.defined_words(0).is_empty());
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("No words underlined yet.").is_some());
+}
+
+#[test]
+fn the_list_footer_says_where_underlines_live() {
+    for (save, footer) in [(true, "Saved in the PDF on Ctrl+S"), (false, "Shown in PdfLens only")] {
+        let mut h = harness(move |ai| ai.underline.save = save);
+        define(&mut h);
+        h.state_mut().define_popup = None;
+        click_label(&mut h, "Defined words");
+        assert!(h.query_by_label(footer).is_some(), "{footer}");
+    }
+}
+
+#[test]
+fn a_locked_file_shows_underlines_on_screen_only() {
+    // Every permission but adding and changing comments (bit 6).
+    let locked = crate::editing::encrypted(fixture(), pdfcraft_cos::Algorithm::Aes256, "", "owner", -1 ^ 32);
+    let mut h = harness_on(locked, |_| {});
+    define(&mut h);
+    crate::support::wait_until(&mut h, "the underlines", underlined);
+    assert!(subjects(h.state()).is_empty());
+    h.state_mut().define_popup = None;
+    click_label(&mut h, "Defined words");
+    assert!(h.query_by_label("Shown in PdfLens only — this file can't be changed").is_some());
+}
+
+#[test]
+fn removing_with_saving_off_can_be_undone_from_the_notice() {
+    let mut h = harness(|ai| ai.underline.save = false);
+    define(&mut h);
+    crate::support::wait_until(&mut h, "the underlines", underlined);
+    h.state_mut().define_popup = None;
+    click_label(&mut h, "Defined words");
+    click_label(&mut h, "Remove all");
+    crate::support::wait_until(&mut h, "no words", |app| app.defined_words(0).is_empty());
+    click_label(&mut h, "Undo");
+    crate::support::wait_until(&mut h, "the words back", underlined);
+}
+
+#[test]
+fn a_row_jumps_to_the_next_occurrence() {
+    let mut h = harness_on(book(), |_| {});
+    define_both(&mut h);
+    h.state_mut().define_popup = None;
+    click_label(&mut h, "Defined words");
+    assert_eq!(h.state().views[0].current, 0);
+    click_label(&mut h, "foucault");
+    crate::support::wait_until(&mut h, "page 2", |app| app.views[0].current == 1);
+    click_label(&mut h, "Defined words");
+    click_label(&mut h, "foucault");
+    crate::support::wait_until(&mut h, "page 1", |app| app.views[0].current == 0);
 }
