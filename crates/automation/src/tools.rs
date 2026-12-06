@@ -278,6 +278,23 @@ pub fn tools() -> Vec<ToolDef> {
         t("pronounce_voices", "List voices", "The voices pronounce can use on this computer: id, name and language (a BCP 47 tag such as en-GB, which gives the accent). supported is false where speech is not available (FreeBSD, the web build). Says nothing.")
             .ro()
             .with(schema(json!({}), &[])),
+        t("defined_words", "List defined words", "The words and phrases doc's own underlines record as defined (annotations whose subject is \"Defined word: <phrase>\"), each with how often it appears (occurrences: one per line of a match), on how many pages, and its meaning (the underline's text). capped: some phrase appears more than 50,000 times and was counted no further.")
+            .ro()
+            .with(schema(json!({ "doc": doc() }), &["doc"])),
+        t("defined_word_add", "Underline a defined word", "Underline every occurrence of text (1–3 words; whole words, any case) in doc. With save (default true) each page gets one Underline annotation (a Squiggly one for style wavy) whose subject is \"Defined word: <text>\" and whose text is meaning, as one undo step; with save false nothing changes and only the count is returned. Fails when text does not appear. Does not ask any AI: give the meaning yourself (ai_define gives one).")
+            .with(schema(json!({ "doc": doc(),
+                "text": { "type": "string", "description": "The word or phrase, 1-3 words." },
+                "meaning": { "type": "string", "description": "Its meaning, kept as the underlines' text." },
+                "save": { "type": "boolean", "description": "Write the underlines into the document (default true)." },
+                "color": { "type": "string", "description": "#RRGGBB, default #1B63E0." },
+                "style": { "type": "string", "enum": ["solid", "wavy"] },
+                "width": { "type": "string", "enum": ["thin", "medium"] }
+            }), &["doc", "text"])),
+        t("defined_word_remove", "Remove a defined word", "Delete the defined-word underlines of text, or of every defined word with all, as one undo step. Fails when text is not a defined word in doc.")
+            .with(schema(json!({ "doc": doc(),
+                "text": { "type": "string", "description": "The defined word or phrase." },
+                "all": { "type": "boolean", "description": "Every defined word." }
+            }), &["doc"])),
         t("text_word_count", "Word count", "Count Unicode words and characters on selected pages (default all), with totals and per-page counts. Table/code exclusions use PDF structure tags, not visual guesses; unclassified text is retained. Image exclusion removes Figure-tagged and invisible/OCR text. Does not run OCR. Copy permission is required. Fails rather than returning a partial total when a page cannot be read.")
             .ro()
             .cmd("file.word_count")

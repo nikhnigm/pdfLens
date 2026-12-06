@@ -21,6 +21,7 @@ mod bates;
 mod comments;
 mod content;
 mod conventions;
+mod defined_words;
 pub mod file_access;
 mod forms;
 mod hairlines;

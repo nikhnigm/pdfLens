@@ -77,6 +77,9 @@ impl Automation {
             "ai_models" => self.ai_models(&a)?,
             "pronounce" => self.pronounce(&a)?,
             "pronounce_voices" => self.pronounce_voices()?,
+            "defined_words" => self.defined_words(&a)?,
+            "defined_word_add" => self.defined_word_add(&a)?,
+            "defined_word_remove" => self.defined_word_remove(&a)?,
             "text_find" => self.text_find(&a)?,
             "text_replace" => self.text_replace(&a)?,
             "page_rotate" => {
