@@ -312,6 +312,7 @@ impl<'a> Inspector<'a> {
                 // Acrobat ends lines with CR, which the interface would draw as nothing (keep
                 // in step with `pdfcraft_annot::summaries`).
                 contents: self.text(d, b"Contents").map(|s| s.replace("\r\n", "\n").replace('\r', "\n")),
+                subject: self.text(d, b"Subj"),
                 modified: self.text(d, b"M").map(|m| pretty_date(&m)),
                 name: self.text(d, b"NM"),
                 in_reply_to,

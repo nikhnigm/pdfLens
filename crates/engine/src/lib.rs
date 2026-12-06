@@ -26,6 +26,7 @@ pub mod compare;
 mod copy_image;
 pub use copy_image::{PagePicture, picture_at};
 pub mod dates;
+pub mod defined_words;
 mod document;
 mod edit;
 mod error;

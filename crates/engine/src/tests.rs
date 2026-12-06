@@ -15461,3 +15461,28 @@ fn inline_conversions_refuse_office_documents_without_running_libreoffice() {
     assert_eq!(s.convert_to_pdf_inline("notes.txt", &Arc::new(b"hello".to_vec())).unwrap().0, SourceKind::Text);
     assert!(s.as_pdf_inline("scan.jpg", &Arc::new(jpeg_bytes())).unwrap().starts_with(b"%PDF-"));
 }
+
+/// Defined words: an annotation added with its own `/Subj` keeps it, reads it back, and undoes.
+#[test]
+fn a_tagged_annotation_keeps_its_subject() {
+    let mut session = Session::new().with_clock(|| 1_700_000_000);
+    let id = session.open("words.pdf", None, Arc::new(fixture(1)), None).unwrap();
+    let quads = vec![[20.0, 175.0, 90.0, 175.0, 20.0, 150.0, 90.0, 150.0]];
+    let annotation = NewAnnotation {
+        page: 0,
+        shape: Shape::TextMarkup { kind: pdfcraft_annot::Markup::Underline, quads },
+        style: Style::default(),
+        contents: "A French philosopher.".into(),
+        author: String::new(),
+    };
+    session.apply(id, Edit::AddTaggedAnnotation { annotation, subject: "Defined word: foucault".into() }).unwrap();
+    let a = &session.get(id).unwrap().info.annotations[0];
+    assert_eq!(a.subject.as_deref(), Some("Defined word: foucault"));
+    assert_eq!(a.contents.as_deref(), Some("A French philosopher."));
+    let saved = session.save_bytes(id).unwrap();
+    let mut reopened = Session::new();
+    let again = reopened.open("words.pdf", None, saved, None).unwrap();
+    assert_eq!(reopened.get(again).unwrap().info.annotations[0].subject.as_deref(), Some("Defined word: foucault"));
+    session.undo(id).unwrap();
+    assert!(session.get(id).unwrap().info.annotations.is_empty());
+}
