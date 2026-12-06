@@ -80,9 +80,17 @@ impl ViewWords {
         self.occ.get(phrase).or_else(|| self.scan.as_ref().and_then(|s| s.fresh.get(phrase)))
     }
 
-    /// The word whose occurrence is under `p` (view space) on `page`, with that occurrence.
-    pub(crate) fn hit(&self, page: usize, p: [f32; 2]) -> Option<(usize, [f32; 4])> {
-        self.hits.get(&page)?.iter().rev().find(|(_, r)| p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3] + 3.0).copied()
+    /// The underline under `p` (view space) on `page`: its mark, by index among the page's, and its
+    /// word.
+    pub(crate) fn underline_at(&self, page: usize, p: [f32; 2]) -> Option<(usize, usize)> {
+        let marks = self.hits.get(&page)?;
+        let mark = marks.iter().rposition(|(_, r)| p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3] + 3.0)?;
+        marks.get(mark).map(|&(word, _)| (mark, word))
+    }
+
+    /// The word and occurrence of `page`'s underline `mark`, as [`Self::underline_at`] numbers them.
+    pub(crate) fn mark(&self, page: usize, mark: usize) -> Option<(usize, [f32; 4])> {
+        self.hits.get(&page)?.get(mark).copied()
     }
 }
 

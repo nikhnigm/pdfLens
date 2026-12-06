@@ -210,6 +210,9 @@ fn answered(h: &mut Harness<'static, PdfCraftApp>) {
     select_word(h);
     assert!(h.state_mut().execute("ai.define"));
     crate::support::wait_until(h, "the answer", |app| state(app) == Some(DefineState::Answer("Brief.".into())));
+    // The answer underlines the word once its scan ends, and that edit makes the page read its text
+    // again: under load it can land after a later selection, so wait for it here.
+    crate::support::wait_until(h, "the underlines", |app| !app.defined_scanning(0));
     h.run_steps(2);
 }
 

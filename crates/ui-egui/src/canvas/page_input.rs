@@ -675,24 +675,24 @@ fn text_link_hit(view: &DocView, info: &DocInfo, xf: &PageXform, page: usize, p:
 /// the annotation tools reach the annotation as before). A drag selects text, as anywhere else.
 fn defined_word_hit(view: &DocView, xf: &PageXform, page: usize, p: Pos2) -> Option<crate::page_router::Hit> {
     let (vx, vy) = xf.screen_to_view(p);
-    let (word, _) = view.defined.hit(page, [vx, vy])?;
+    let (mark, word) = view.defined.underline_at(page, [vx, vy])?;
     Some(crate::page_router::Hit {
         declines_drag: true,
-        ..crate::page_router::Hit::new(Owner::DefinedWord { word }, Layer::Comment, egui::CursorIcon::PointingHand)
+        ..crate::page_router::Hit::new(Owner::DefinedWord { word, mark }, Layer::Comment, egui::CursorIcon::PointingHand)
     })
 }
 
 /// A click with Select on a defined word's underline: its Define card, from the stored meaning, by
-/// that occurrence. `pointer` is the page pointer's position (where a touch lifted, too).
-fn defined_word_click(view: &mut DocView, resp: &egui::Response, slot: &PageSlot, input: &PageInput, pointer: Option<Pos2>) {
+/// the occurrence the press was on.
+fn defined_word_click(view: &mut DocView, resp: &egui::Response, slot: &PageSlot, input: &PageInput) {
     let PageSlot { i, xf, .. } = *slot;
     if !resp.clicked() || input.consumed || !input.released_over {
         return;
     }
-    let (PagePress::Mine(Owner::DefinedWord { word }), Some(p)) = (input.press, pointer) else { return };
-    let (vx, vy) = xf.screen_to_view(p);
-    if let Some((hit, rect)) = view.defined.hit(i, [vx, vy])
-        && hit == word
+    let PagePress::Mine(Owner::DefinedWord { word, mark }) = input.press else { return };
+    // The marks are rebuilt each frame; one that no longer holds the pressed word opens nothing.
+    if let Some((now, rect)) = view.defined.mark(i, mark)
+        && now == word
     {
         view.defined.clicked = Some((word, xf.view_rect(rect)));
     }
@@ -1099,7 +1099,7 @@ pub(super) fn page_overlays(ui: &mut egui::Ui, view: &mut DocView, frame: &mut P
         frame.out.clicked_link = Some(LinkTarget::Uri(uri));
     }
     if unobstructed && tool == QuickTool::Select {
-        defined_word_click(view, resp, slot, input, pointer);
+        defined_word_click(view, resp, slot, input);
     }
     // Comments say what they are with any tool, beside its cursor, as Acrobat's do.
     comments::describe(&pcx, view);
