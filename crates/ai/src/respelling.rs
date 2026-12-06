@@ -35,14 +35,23 @@ impl Respelling {
     }
 }
 
-/// The respelling on a `Say:` line, or `None` when the line is not one or is not well formed.
-pub fn parse_respelling(line: &str) -> Option<Respelling> {
-    let line = line.trim();
-    let head = line.get(..4)?;
-    if !head.eq_ignore_ascii_case("say:") {
+/// What follows `Say:` on `line`, when it is a `Say:` line: list, quote, heading and emphasis
+/// marks before it are ignored (`**Say:**`, `- Say:`, `> Say:`), and a fullwidth colon counts.
+fn say_body(line: &str) -> Option<&str> {
+    const MARKUP: &[char] = &['*', '_', '#', '-', '>', '"', '\'', '\u{201C}', '\u{2018}', ' ', '\t'];
+    let line = line.trim().trim_start_matches(MARKUP);
+    if !line.get(..3)?.eq_ignore_ascii_case("say") {
         return None;
     }
-    let body = line.get(4..)?.trim();
+    let rest = line.get(3..)?;
+    let rest = rest.strip_prefix(':').or_else(|| rest.strip_prefix('\u{FF1A}'))?;
+    // The closing half of `**Say:**`, not the stress marks of the first syllable.
+    Some(rest.strip_prefix("**").or_else(|| rest.strip_prefix("__")).unwrap_or(rest).trim())
+}
+
+/// The respelling on a `Say:` line, or `None` when the line is not one or is not well formed.
+pub fn parse_respelling(line: &str) -> Option<Respelling> {
+    let body = say_body(line)?;
     if body.is_empty() || body.chars().count() > MAX_RESPELLING {
         return None;
     }
@@ -86,14 +95,29 @@ impl Answer {
     }
 }
 
-/// The answer in `raw`: a first `Say:` line becomes the respelling (dropped when malformed), the
-/// rest is the meaning, cleaned by [`tidy_answer`]. No meaning is [`AiError::Empty`].
+/// The most answer lines looked through for the `Say:` line.
+const MAX_LINES_SCANNED: usize = 16;
+
+/// The answer in `raw`: the first good `Say:` line, wherever it is, becomes the respelling and
+/// the rest is the meaning, cleaned by [`tidy_answer`]. A first `Say:` line that is not a good
+/// respelling is dropped when a meaning follows it, and is the meaning when it is all there is
+/// (for "utter", the meaning may well start "Say:"). No meaning is [`AiError::Empty`].
 pub fn parse_answer(raw: &str) -> Result<Answer, AiError> {
-    let mut lines = raw.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("```")).peekable();
-    let says = lines.peek().and_then(|l| l.get(..4)).is_some_and(|h| h.eq_ignore_ascii_case("say:"));
-    let respelling = if says { lines.next().and_then(parse_respelling) } else { None };
-    let rest: Vec<&str> = lines.collect();
-    let meaning = tidy_answer(&rest.join("\n"))?;
+    let mut lines: Vec<&str> = raw.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("```")).take(MAX_LINES_SCANNED).collect();
+    let found = lines.iter().enumerate().find_map(|(i, l)| parse_respelling(l).map(|r| (i, r)));
+    let respelling = match found {
+        Some((i, r)) => {
+            lines.remove(i);
+            Some(r)
+        }
+        None => {
+            if lines.len() > 1 && lines.first().is_some_and(|l| say_body(l).is_some()) {
+                lines.remove(0);
+            }
+            None
+        }
+    };
+    let meaning = tidy_answer(&lines.join("\n"))?;
     Ok(Answer { respelling, meaning })
 }
 
@@ -162,6 +186,37 @@ mod tests {
     fn a_broken_respelling_is_dropped_not_the_meaning() {
         let a = parse_answer("```\nSay: **fu**·koh\nMeaning: A French philosopher.\n```").unwrap();
         assert_eq!((a.respelling, a.meaning.as_str()), (None, "A French philosopher."));
+    }
+
+    #[test]
+    fn a_lone_say_line_that_is_not_a_respelling_is_the_meaning() {
+        // "utter": the meaning itself starts with "Say:".
+        let a = parse_answer("Say: to speak aloud").unwrap();
+        assert_eq!((a.respelling, a.meaning.as_str()), (None, "Say: to speak aloud"));
+        let a = parse_answer("Say: *fu*\u{b7}koh \u{2014} a French philosopher").unwrap();
+        assert_eq!(a.respelling, None);
+        assert!(a.meaning.contains("a French philosopher"), "{}", a.meaning);
+    }
+
+    #[test]
+    fn a_marked_up_say_line_is_found() {
+        for raw in [
+            "**Say:** *fu*\u{b7}koh\nA French philosopher.",
+            "- Say: *fu*\u{b7}koh\nA French philosopher.",
+            "> Say: *fu*\u{b7}koh\nA French philosopher.",
+            "Say\u{ff1a} *fu*\u{b7}koh\nA French philosopher.",
+        ] {
+            let a = parse_answer(raw).unwrap();
+            assert_eq!(a.respelling.map(|r| r.text()), Some("fu\u{b7}koh".to_owned()), "{raw}");
+            assert_eq!(a.meaning, "A French philosopher.", "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_say_line_after_the_meaning_is_found() {
+        let a = parse_answer("A French philosopher.\nSay: *fu*\u{b7}koh").unwrap();
+        assert_eq!(a.respelling.map(|r| r.text()), Some("fu\u{b7}koh".to_owned()));
+        assert_eq!(a.meaning, "A French philosopher.");
     }
 
     #[test]

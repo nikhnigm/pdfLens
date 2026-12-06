@@ -108,6 +108,16 @@ pub(crate) fn pick_voice(voices: &[Voice], saved: Option<&str>, language: &str) 
     (automatic, saved.is_some())
 }
 
+/// How long Preferences keeps looking for the voice list before taking "none" for an answer.
+const VOICES_WAIT_SECS: f64 = 5.0;
+
+/// Whether Preferences should keep looking for the voice list: none yet, this build can speak,
+/// listing hasn't failed, and it has waited less than [`VOICES_WAIT_SECS`] (a machine with no
+/// voices answers with an empty list, which looks the same as no answer yet).
+pub(crate) fn waiting_for_voices(none_yet: bool, available: bool, failed: bool, waited_secs: f64) -> bool {
+    none_yet && available && !failed && waited_secs < VOICES_WAIT_SECS
+}
+
 /// "Hazel — English (United Kingdom)": the voice's name and, from its tag, its language and
 /// region, which is its accent. An unknown tag is shown as it is.
 pub(crate) fn voice_label(voice: &Voice) -> String {
@@ -294,6 +304,15 @@ mod tests {
     fn a_saved_voice_is_kept_until_the_voices_are_known() {
         // Before the voice list arrives the saved voice is not called missing.
         assert_eq!(pick_voice(&[], Some("hazel"), "English"), (Some("hazel".into()), false));
+    }
+
+    #[test]
+    fn preferences_wait_for_voices_only_while_they_can_come() {
+        assert!(waiting_for_voices(true, true, false, 1.0), "asked, nothing yet");
+        assert!(!waiting_for_voices(false, true, false, 1.0), "they came");
+        assert!(!waiting_for_voices(true, false, false, 1.0), "this build can't speak");
+        assert!(!waiting_for_voices(true, true, true, 1.0), "listing failed");
+        assert!(!waiting_for_voices(true, true, false, 6.0), "none after 5 s: none installed");
     }
 
     #[test]

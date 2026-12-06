@@ -603,6 +603,21 @@ fn closing_the_card_stops_pronouncing() {
 }
 
 #[test]
+fn defining_another_word_stops_the_first() {
+    let mut h = harness(true);
+    let (said, held) = fake_speech(&mut h, true);
+    answered(&mut h);
+    h.get_by_label("Pronounce").click();
+    crate::support::wait_until(&mut h, "speaking", |_| !said.lock().unwrap().is_empty());
+    answered(&mut h);
+    // Still "speaking" as far as the stand-in knows: only the new card's stop ends it.
+    assert!(held.load(std::sync::atomic::Ordering::Relaxed));
+    crate::support::wait_until(&mut h, "stopped", |app| !app.pronouncing());
+    h.run_steps(2);
+    assert!(!h.get_by_label("Pronounce").accesskit_node().is_disabled(), "the new card's speaker can be pressed");
+}
+
+#[test]
 fn a_failed_pronounce_says_why() {
     let mut h = harness(true);
     let said = Said::default();

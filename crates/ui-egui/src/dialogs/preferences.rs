@@ -1053,8 +1053,13 @@ fn ai_voice_rows(ui: &mut egui::Ui, app: &mut PdfCraftApp, ctx: &mut PrefSearchC
             ctx.label(ui, tl!("The chosen voice is no longer installed; using Automatic."), theme::regular(12.0), t.text_muted);
         });
     }
-    if busy || voices.is_empty() {
-        // The sample ends, or the voice list arrives, on the speech worker.
+    // The sample ends, or the voice list arrives, on the speech worker: look again while either
+    // can still happen, and not forever on a machine that has no voices.
+    let now = ui.input(|i| i.time);
+    let since = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(egui::Id::unique("ai-voices-asked"), || now));
+    let failed = app.pronouncer.last_error().is_some();
+    let waiting = crate::pronounce::waiting_for_voices(voices.is_empty(), !app.pronouncer.unavailable(), failed, now - since);
+    if busy || waiting {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
     }
     ui.add_space(AI_ROW_GAP);
