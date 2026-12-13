@@ -45,7 +45,7 @@ pub use combine_ui::{Columns as CombineColumns, CombineView, Lock as CombineLock
 mod commands;
 pub mod control;
 mod menus;
-pub use ask::{AskChoice, AskState, Item as AskItem, TextState as AskText, Waiting as AskWaiting};
+pub use ask::{AskChoice, AskState, Banner as AskBanner, Item as AskItem, TextState as AskText, Waiting as AskWaiting};
 pub use menus::APP_NAME;
 mod properties_session;
 /// Header & footer / watermark / background dialog types (tests and automation).

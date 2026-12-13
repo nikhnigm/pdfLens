@@ -69,12 +69,21 @@ struct Shared {
     queued: Option<(String, String, Option<String>)>,
 }
 
+type ToChild = Arc<Mutex<Option<Sender<String>>>>;
+
 /// A running provider session.
 pub struct Session {
     kind: ProviderKind,
     child: Child,
-    to_child: Option<Sender<String>>,
+    /// The program's input. Dropping the last sender closes it, which ends a program that a
+    /// wrapper started (killing the wrapper alone leaves it), so the reader shares this one.
+    to_child: ToChild,
     events: Receiver<Event>,
+    /// For failures noticed here rather than by the reader.
+    events_in: Sender<Event>,
+    /// The program's output ended: it is gone.
+    ended: Arc<AtomicBool>,
+    tail: Arc<Mutex<Vec<u8>>>,
     shared: Arc<Mutex<Shared>>,
     codex: Arc<Mutex<codex::CodexClient>>,
     closing: Arc<AtomicBool>,
@@ -107,7 +116,9 @@ impl Session {
             let _ = child.wait();
             return Err(AiError::Io(std::io::Error::other("the provider's pipes could not be opened")));
         };
-        let (to_child, lines) = mpsc::channel::<String>();
+        let (sender, lines) = mpsc::channel::<String>();
+        let to_child: ToChild = Arc::new(Mutex::new(Some(sender)));
+        let ended = Arc::new(AtomicBool::new(false));
         let (events_out, events) = mpsc::channel::<Event>();
         let shared = Arc::new(Mutex::new(Shared { session: spec.resume.clone(), ..Shared::default() }));
         let codex_client = Arc::new(Mutex::new(codex::CodexClient::default()));
@@ -125,32 +136,36 @@ impl Session {
                 codex: codex_client.clone(),
                 to_child: to_child.clone(),
                 events: events_out.clone(),
-                tail,
+                tail: tail.clone(),
                 closing: closing.clone(),
+                ended: ended.clone(),
             };
             spawn_thread("pdfcraft-ask-reader", move || reader(stdout, ctx))?;
         }
         {
-            let (shared, events, closing, timeout) = (shared.clone(), events_out, closing.clone(), spec.timeout);
+            let (shared, events, closing, timeout) = (shared.clone(), events_out.clone(), closing.clone(), spec.timeout);
             spawn_thread("pdfcraft-ask-watchdog", move || watchdog(&shared, &events, &closing, timeout))?;
         }
         if kind == ProviderKind::Codex
             && let Ok(mut c) = codex_client.lock()
         {
             let cwd = dir.0.to_string_lossy().into_owned();
-            let _ = to_child.send(c.initialize());
-            let _ = to_child.send(c.initialized_note());
             let open = match spec.resume.as_deref() {
                 Some(id) => c.thread_resume(id, &spec.model, &cwd),
                 None => c.thread_start(&spec.model, &cwd, instructions),
             };
-            let _ = to_child.send(open);
+            for line in [c.initialize(), c.initialized_note(), open] {
+                send_line(&to_child, line);
+            }
         }
         Ok(Session {
             kind,
             child,
-            to_child: Some(to_child),
+            to_child,
             events,
+            events_in: events_out,
+            ended,
+            tail,
             shared,
             codex: codex_client,
             closing,
@@ -160,8 +175,20 @@ impl Session {
     }
 
     fn write(&self, line: String) {
-        if let Some(tx) = &self.to_child {
-            let _ = tx.send(line);
+        send_line(&self.to_child, line);
+    }
+
+    /// When the program is gone, the answer just asked for fails now instead of at the timeout.
+    fn fail_if_ended(&self) {
+        // The reader sets `ended` before it takes the turn; this runs after the turn was set. One
+        // of the two finds it, under the lock, and only that one reports.
+        if !self.ended.load(Ordering::SeqCst) {
+            return;
+        }
+        let running = self.shared.lock().map(|mut s| s.turn.take().is_some() | s.queued.take().is_some()).unwrap_or(false);
+        if running {
+            let said = self.tail.lock().map(|t| excerpt(&t)).unwrap_or_default();
+            let _ = self.events_in.send(Event::Failed(format!("The provider stopped: {said}")));
         }
     }
 
@@ -184,6 +211,7 @@ impl Session {
             }
             _ => self.write(claude::user_line(text)),
         }
+        self.fail_if_ended();
     }
 
     fn request_id(&self) -> String {
@@ -212,6 +240,7 @@ impl Session {
             }
             _ => self.write(claude::interrupt_line(&self.request_id())),
         }
+        self.fail_if_ended();
     }
 
     /// What the provider said, in order.
@@ -251,9 +280,20 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.closing.store(true, Ordering::Relaxed);
-        self.to_child = None;
+        // Closes the program's input: the writer's channel has no sender left.
+        if let Ok(mut tx) = self.to_child.lock() {
+            *tx = None;
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+fn send_line(to_child: &ToChild, line: String) {
+    if let Ok(tx) = to_child.lock()
+        && let Some(tx) = tx.as_ref()
+    {
+        let _ = tx.send(line);
     }
 }
 
@@ -285,10 +325,11 @@ struct ReaderCtx {
     kind: ProviderKind,
     shared: Arc<Mutex<Shared>>,
     codex: Arc<Mutex<codex::CodexClient>>,
-    to_child: Sender<String>,
+    to_child: ToChild,
     events: Sender<Event>,
     tail: Arc<Mutex<Vec<u8>>>,
     closing: Arc<AtomicBool>,
+    ended: Arc<AtomicBool>,
 }
 
 /// Reads lines of at most [`MAX_LINE`] bytes; longer ones are skipped without being kept whole.
@@ -328,7 +369,7 @@ fn reader(stdout: std::process::ChildStdout, ctx: ReaderCtx) {
             ProviderKind::Codex => {
                 let (events, replies) = ctx.codex.lock().map(|mut c| c.line(&text)).unwrap_or_default();
                 for reply in replies {
-                    let _ = ctx.to_child.send(reply);
+                    send_line(&ctx.to_child, reply);
                 }
                 events
             }
@@ -342,7 +383,7 @@ fn reader(stdout: std::process::ChildStdout, ctx: ReaderCtx) {
                         if let Some((q, model, effort)) = s.queued.take()
                             && let Some(turn) = ctx.codex.lock().ok().and_then(|mut c| c.turn_start(&q, &model, effort.as_deref()))
                         {
-                            let _ = ctx.to_child.send(turn);
+                            send_line(&ctx.to_child, turn);
                         }
                     }
                     Event::Done { .. } | Event::Failed(_) => s.turn = None,
@@ -354,11 +395,12 @@ fn reader(stdout: std::process::ChildStdout, ctx: ReaderCtx) {
             }
         }
     }
-    // The program ended. Mid-answer, that is the answer's failure.
+    // The program ended. Mid-answer, that is the answer's failure; a later question fails at once.
+    ctx.ended.store(true, Ordering::SeqCst);
     if ctx.closing.load(Ordering::Relaxed) {
         return;
     }
-    let running = ctx.shared.lock().map(|mut s| s.turn.take().is_some() || s.queued.take().is_some()).unwrap_or(false);
+    let running = ctx.shared.lock().map(|mut s| s.turn.take().is_some() | s.queued.take().is_some()).unwrap_or(false);
     if running {
         // Its stderr reader may still be finishing.
         std::thread::sleep(Duration::from_millis(50));
@@ -426,6 +468,10 @@ mod tests {
                 std::process::exit(3);
             }
             if text == "hang" {
+                continue;
+            }
+            if text == "pid" {
+                say(json!({"type":"result","subtype":"success","result":std::process::id().to_string()}));
                 continue;
             }
             if !started {
@@ -516,6 +562,47 @@ mod tests {
         assert!(alive(pid));
         drop(s);
         assert!(!alive(pid), "the provider ends with its session");
+    }
+
+    #[test]
+    fn question_after_provider_died_fails_at_once() {
+        let s = Session::start(&fake(ProviderKind::Claude, "session::tests::fake_claude"), "").unwrap();
+        s.send("die", "", None);
+        assert!(matches!(answer(&s), Event::Failed(_)));
+        // Between answers the program is gone: the next question fails now, not at the timeout.
+        s.send("again", "", None);
+        assert!(matches!(answer(&s), Event::Failed(m) if m.contains("stopped")));
+        assert!(!s.busy());
+        s.interrupt();
+        assert!(s.events().try_recv().is_err(), "nothing running, nothing to fail");
+    }
+
+    #[test]
+    fn dropping_session_ends_provider_behind_a_wrapper() {
+        // A CLI started through a wrapper (cmd.exe, a shell, node): killing the wrapper leaves
+        // the real program, which ends only when its input closes.
+        let mut spec = fake(ProviderKind::Claude, "session::tests::fake_claude");
+        let exe = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        let mut args: Vec<String> = spec.test_args.take().unwrap();
+        if cfg!(windows) {
+            spec.program = "cmd".into();
+            args.splice(0..0, ["/C".to_owned(), exe]);
+        } else {
+            spec.program = "sh".into();
+            args.splice(0..0, ["-c".to_owned(), "\"$@\"; :".to_owned(), "sh".to_owned(), exe]);
+        }
+        spec.test_args = Some(args);
+        let s = Session::start(&spec, "").unwrap();
+        s.send("pid", "", None);
+        let Event::Done { text } = answer(&s) else { panic!("no pid") };
+        let pid: u32 = text.trim().parse().unwrap();
+        assert!(alive(pid));
+        drop(s);
+        let start = Instant::now();
+        while alive(pid) && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!alive(pid), "the program behind the wrapper ends with the session");
     }
 
     #[test]

@@ -10,8 +10,13 @@ use pdfcraft_ui_egui::{AskChoice, AskItem, AskWaiting, Dialog, PdfCraftApp};
 
 /// Two 300×1400 pages of Helvetica text (too tall to show both at once), with a permanent /ID.
 fn fixture() -> Vec<u8> {
+    fixture_saying("It was an ephemeral joy. Then it was gone.")
+}
+
+/// [`fixture`] with other words on its first page: the same document (`/ID`), edited.
+fn fixture_saying(first: &str) -> Vec<u8> {
     let page = |body: &str| format!("BT /F1 14 Tf 40 1300 Td ({body}) Tj ET");
-    let (a, b) = (page("It was an ephemeral joy. Then it was gone."), page("The second page says goodbye."));
+    let (a, b) = (page(first), page("The second page says goodbye."));
     let objs = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>".to_string(),
@@ -296,6 +301,24 @@ fn conversation_restored_after_reopen() {
     open(&mut h);
     crate::support::wait_until(&mut h, "restored", |app| answers(app) == 1);
     assert_eq!(turns(h.state()).first().map(|t| t.1.as_str()), Some("Remember me?"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn document_changed_while_closed_shows_refresh_banner() {
+    let dir = temp_dir("changed-closed");
+    {
+        let mut h = harness_with(fixture(), echo(), true, false, Some(dir.clone()));
+        open(&mut h);
+        ask(&mut h, "Remember me?");
+        wait_answers(&mut h, 1);
+    }
+    // Edited elsewhere, then opened again: the provider's copy is out of date.
+    let mut h = harness_with(fixture_saying("It was a lasting joy."), echo(), true, false, Some(dir.clone()));
+    open(&mut h);
+    crate::support::wait_until(&mut h, "restored", |app| answers(app) == 1);
+    h.run_steps(2);
+    assert_eq!(h.state().ask_state(0).unwrap().banner, Some(pdfcraft_ui_egui::AskBanner::Changed));
     let _ = std::fs::remove_dir_all(dir);
 }
 

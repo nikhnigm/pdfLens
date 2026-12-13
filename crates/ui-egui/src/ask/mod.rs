@@ -93,9 +93,20 @@ pub struct Running {
     resuming: bool,
     /// The message a fresh session would get instead (document, earlier turns, question).
     fresh_message: String,
+    /// The program Preferences named, for that fresh session.
+    program: String,
     pub stopped: bool,
     /// Something has arrived for this answer.
     got_any: bool,
+}
+
+impl Drop for Running {
+    /// Clear, a closed tab or a new question: a custom command still running stops too.
+    fn drop(&mut self) {
+        if let Some((_, cancel)) = &self.one_shot {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 /// A banner over the thread.
@@ -488,17 +499,18 @@ impl PdfCraftApp {
         let Some(s) = self.asks.get_mut(&id) else { return };
         let turns = s.turns();
         let Some((question, history)) = turns.split_last() else { return };
-        if let Some(note) = &note
-            && !s.items.iter().any(|i| i == &Item::Note(note.clone()))
-        {
-            let at = s.items.len().saturating_sub(1);
-            s.items.insert(at, Item::Note(note.clone()));
-        }
-        s.pages_read = part.pages.iter().map(|(p, _)| *p).collect();
-        s.sent_fingerprint = Some(fingerprint);
-        let history_for_first = if s.hand_off || !s.context_sent { history } else { &[] };
-        let fresh = pdfcraft_ai::ask::first_message_with_history(&part, note.as_deref(), history_for_first, question);
         let choice = s.choice.clone();
+        let Some(out) = outgoing(s, &part, note.as_deref()) else { return };
+        if choice.provider == ProviderKind::Custom || out.sends_document {
+            if let Some(note) = &note
+                && !s.items.iter().any(|i| i == &Item::Note(note.clone()))
+            {
+                let at = s.items.len().saturating_sub(1);
+                s.items.insert(at, Item::Note(note.clone()));
+            }
+            s.pages_read = part.pages.iter().map(|(p, _)| *p).collect();
+            s.sent_fingerprint = Some(fingerprint);
+        }
         match choice.provider {
             ProviderKind::Custom => {
                 let prompt = pdfcraft_ai::ask::one_shot(&part, note.as_deref(), history, question);
@@ -506,8 +518,14 @@ impl PdfCraftApp {
                     pdfcraft_ai::ProviderConfig { kind: ProviderKind::Custom, model: String::new(), program: String::new(), custom: provider.custom };
                 match start_one_shot(cfg, prompt, self.ctx.clone()) {
                     Some(job) => {
-                        s.running =
-                            Some(Running { one_shot: Some(job), resuming: false, fresh_message: String::new(), stopped: false, got_any: false })
+                        s.running = Some(Running {
+                            one_shot: Some(job),
+                            resuming: false,
+                            fresh_message: String::new(),
+                            program: String::new(),
+                            stopped: false,
+                            got_any: false,
+                        })
                     }
                     None => s.error = Some(tl!("Couldn't start the command").to_owned()),
                 }
@@ -525,11 +543,10 @@ impl PdfCraftApp {
                         }
                     }
                 }
-                let message = if s.context_sent && !s.hand_off { pdfcraft_ai::ask::follow_up(question) } else { fresh.clone() };
                 if let Some(session) = &s.session {
-                    session.send(&message, &choice.model, choice.effort.as_deref());
+                    session.send(&out.message, &choice.model, choice.effort.as_deref());
                 }
-                s.running = Some(Running { one_shot: None, resuming, fresh_message: fresh, stopped: false, got_any: false });
+                s.running = Some(Running { one_shot: None, resuming, fresh_message: out.fresh, program, stopped: false, got_any: false });
             }
         }
     }
@@ -774,6 +791,12 @@ impl PdfCraftApp {
                 && s.is_empty()
             {
                 restore(s, c);
+                // Edited while it was closed: the provider's copy is out of date.
+                if let TextState::Ready(_, now) = &s.text
+                    && s.sent_fingerprint.is_some_and(|sent| sent != *now)
+                {
+                    s.banner = Some(Banner::Changed);
+                }
             }
         }
         if start_check
@@ -797,6 +820,38 @@ impl PdfCraftApp {
                 }
             }
         }
+    }
+}
+
+/// What a question sends.
+struct Outgoing {
+    /// To the provider now.
+    message: String,
+    /// What a new session would get instead: the document, the earlier turns and the question.
+    fresh: String,
+    /// `message` carries the document (so the pages it names are the ones the provider has).
+    sends_document: bool,
+}
+
+/// The message for the last question in `s`; `None` without one.
+fn outgoing(s: &AskState, part: &DocText, note: Option<&str>) -> Option<Outgoing> {
+    let turns = s.turns();
+    let (question, history) = turns.split_last()?;
+    let follow = s.context_sent && !s.hand_off;
+    // Always with the earlier turns: a new session, first or after a failed resume, has none.
+    let fresh = pdfcraft_ai::ask::first_message_with_history(part, note, history, question);
+    let message = if follow { pdfcraft_ai::ask::follow_up(question) } else { fresh.clone() };
+    Some(Outgoing { message, fresh, sends_document: !follow })
+}
+
+/// Marks an answer that ended early, so a saved thread doesn't show it as whole.
+fn mark_cut_off(s: &mut AskState) {
+    if let Some(Item::Turn(t)) = s.items.last_mut()
+        && t.role == Role::Assistant
+    {
+        t.text.push_str("\n\n*");
+        t.text.push_str(tl!("(answer cut off)"));
+        t.text.push('*');
     }
 }
 
@@ -873,8 +928,10 @@ fn take_answer(s: &mut AskState) -> bool {
         }
     }
     let run_stopped = run.stopped;
+    let got_any = run.got_any;
     let resuming = run.resuming && !run.got_any;
     let fresh = run.fresh_message.clone();
+    let program = run.program.clone();
     match finished {
         Some(Ok(())) => {
             s.running = None;
@@ -885,6 +942,9 @@ fn take_answer(s: &mut AskState) -> bool {
         Some(Err(_)) if run_stopped => {
             s.running = None;
             s.context_sent = true;
+            if got_any {
+                mark_cut_off(s);
+            }
             true
         }
         Some(Err(why)) if resuming => {
@@ -893,7 +953,7 @@ fn take_answer(s: &mut AskState) -> bool {
             let choice = s.choice.clone();
             s.session = None;
             s.session_id = None;
-            match start_session(choice.provider, "", &choice, None) {
+            match start_session(choice.provider, &program, &choice, None) {
                 Ok(session) => {
                     session.send(&fresh, &choice.model, choice.effort.as_deref());
                     s.session = Some(session);
@@ -909,6 +969,9 @@ fn take_answer(s: &mut AskState) -> bool {
             false
         }
         Some(Err(why)) => {
+            if got_any {
+                mark_cut_off(s);
+            }
             s.error = Some(why);
             s.running = None;
             // A session that failed may be gone: the next question starts a fresh one.
@@ -970,6 +1033,65 @@ mod tests {
     fn quote_is_clamped_and_collapsed() {
         assert_eq!(clamp_quote("  a \n b  "), "a b");
         assert_eq!(clamp_quote(&"é".repeat(5000)).chars().count(), MAX_QUOTE);
+    }
+
+    fn restored() -> AskState {
+        let mut s = AskState::new(AskChoice { provider: ProviderKind::Claude, model: String::new(), effort: None });
+        let turn = |role, text: &str| Item::Turn(Turn { role, text: text.into(), quote: None });
+        s.items = vec![turn(Role::User, "What is ephemeral?"), turn(Role::Assistant, "Short-lived."), turn(Role::User, "And page 2?")];
+        s.session_id = Some("old-session".into());
+        s.context_sent = true;
+        s
+    }
+
+    fn doc() -> DocText {
+        DocText { pages: vec![(0, "It was an ephemeral joy.".into()), (1, "Goodbye.".into())] }
+    }
+
+    #[test]
+    fn fallback_message_carries_earlier_turns() {
+        // A resumed session that turns out to be gone gets a new one: it needs the thread too.
+        let out = outgoing(&restored(), &doc(), None).unwrap();
+        assert!(!out.message.contains("Short-lived."), "a follow-up sends only the question");
+        assert!(out.fresh.contains("What is ephemeral?") && out.fresh.contains("Short-lived."), "{}", out.fresh);
+    }
+
+    #[test]
+    fn follow_up_does_not_claim_new_pages() {
+        let s = restored();
+        assert!(!outgoing(&s, &doc(), None).unwrap().sends_document);
+        let mut first = restored();
+        first.context_sent = false;
+        assert!(outgoing(&first, &doc(), None).unwrap().sends_document);
+    }
+
+    #[test]
+    fn dropping_a_run_cancels_its_command() {
+        let (_tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let run = Running {
+            one_shot: Some((rx, cancel.clone())),
+            resuming: false,
+            fresh_message: String::new(),
+            program: String::new(),
+            stopped: false,
+            got_any: false,
+        };
+        drop(run);
+        assert!(cancel.load(Ordering::Relaxed), "Clear or closing the tab stops the command");
+    }
+
+    #[test]
+    fn cut_off_answer_is_marked() {
+        let mut s = restored();
+        s.items.push(Item::Turn(Turn { role: Role::Assistant, text: "Page 2 says".into(), quote: None }));
+        mark_cut_off(&mut s);
+        let Some(Item::Turn(t)) = s.items.last() else { panic!() };
+        assert!(t.text.starts_with("Page 2 says") && t.text.contains("cut off"), "{}", t.text);
+        // Only an answer is marked: a question that got nothing back stays as it was.
+        let mut q = restored();
+        mark_cut_off(&mut q);
+        assert_eq!(q.turns().last().map(|t| t.text.as_str()), Some("And page 2?"));
     }
 
     #[test]
