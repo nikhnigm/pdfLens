@@ -253,6 +253,23 @@ fn the_hover_tip_skips_fill_and_sign_marks_replies_and_bare_highlights_when_aske
     assert_eq!(hover_tip(&annotation("Highlight", Some("Check this"), false), &hide).as_deref(), Some("Highlight\nCheck this"));
 }
 
+/// A defined word's underline says only its meaning: not its type, author or the answer's "Say:" line.
+#[test]
+fn a_defined_word_underline_tip_is_its_meaning_alone() {
+    let prefs = CommentPrefs::default();
+    let underline = Annotation {
+        subject: Some("Defined word: assertion".into()),
+        author: Some("Ana".into()),
+        ..annotation("Underline", Some("Say: uh\u{b7}*ser*\u{b7}shun\nConfident claim stated as true."), false)
+    };
+    assert_eq!(hover_tip(&underline, &prefs).as_deref(), Some("Confident claim stated as true."));
+    let wavy = Annotation { subject: Some("Defined word: assertion".into()), ..annotation("Squiggly", Some("A claim."), false) };
+    assert_eq!(hover_tip(&wavy, &prefs).as_deref(), Some("A claim."));
+    // Any other underline says what it is and its text, as before.
+    let plain = Annotation { subject: Some("Note".into()), ..annotation("Underline", Some("Say: this"), false) };
+    assert_eq!(hover_tip(&plain, &prefs).as_deref(), Some("Underline\nSay: this"));
+}
+
 fn near(a: Option<([f32; 2], f32)>, b: ([f32; 2], f32)) -> bool {
     a.is_some_and(|([x, y], s)| (x - b.0[0]).abs() < 1e-3 && (y - b.0[1]).abs() < 1e-3 && (s - b.1).abs() < 1e-3)
 }
