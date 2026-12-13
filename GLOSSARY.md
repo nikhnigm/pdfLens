@@ -37,3 +37,17 @@ _Avoid_: Glossary entry, vocabulary word, looked-up word
 **Defined-word underline**:
 The line under each place a defined word appears: drawn on screen only, or saved in the PDF as an Underline (Solid) or Squiggly (Wavy) annotation tagged `Defined word: <phrase>` with the meaning as its text.
 _Avoid_: Highlight, link, markup (for the overlay)
+
+### Ask
+
+**Ask**:
+Talking with the user's chosen AI provider about the open document: questions, summaries, explanations, finding where something is said, and comparing parts. Read-only: Ask never changes the document.
+_Avoid_: Chat, assistant, copilot
+
+**Ask panel**:
+The panel on the right side where an Ask conversation is shown and new questions are typed.
+_Avoid_: Chat panel, chat window, sidebar
+
+**Ask conversation**:
+The questions and answers about one document, kept with that document so reopening it brings them back, until the user clears them.
+_Avoid_: Chat, thread, session, history
