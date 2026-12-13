@@ -73,7 +73,7 @@ pub fn run(inv: &Invocation, stdin: &str, timeout: Duration, cancel: &AtomicBool
 
 /// Starts `inv` in `dir`. On Windows a bare `claude` or `codex` is often an npm `.cmd` shim, which
 /// `Command` doesn't find by itself, so a name without a path or extension is tried as `.cmd` too.
-fn spawn(inv: &Invocation, dir: &std::path::Path) -> Result<Child, AiError> {
+pub(crate) fn spawn(inv: &Invocation, dir: &std::path::Path) -> Result<Child, AiError> {
     match command(&inv.program, &inv.args, dir).spawn() {
         Ok(child) => Ok(child),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && cfg!(windows) && !inv.program.contains(['\\', '/', '.']) => {
@@ -158,7 +158,7 @@ fn collect(
 }
 
 /// The last non-empty lines of `stderr`, at most [`MAX_ERROR`] characters.
-fn excerpt(stderr: &[u8]) -> String {
+pub(crate) fn excerpt(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let tail = lines.get(lines.len().saturating_sub(2)..).unwrap_or_default().join(" ");
@@ -168,10 +168,10 @@ fn excerpt(stderr: &[u8]) -> String {
 }
 
 /// An empty folder for the provider to run in, removed afterwards.
-struct WorkDir(PathBuf);
+pub(crate) struct WorkDir(pub(crate) PathBuf);
 
 impl WorkDir {
-    fn new() -> std::io::Result<Self> {
+    pub(crate) fn new() -> std::io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
