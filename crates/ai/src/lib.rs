@@ -12,6 +12,7 @@ pub mod define;
 pub mod error;
 pub mod models;
 pub mod prompt;
+pub mod protocol;
 pub mod provider;
 pub mod respelling;
 #[cfg(not(target_arch = "wasm32"))]
