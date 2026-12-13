@@ -1218,8 +1218,7 @@ fn ai_model_row(ui: &mut egui::Ui, app: &mut PdfCraftApp, ctx: &mut PrefSearchCo
     let kind = app.ai.provider.kind;
     let choices: Vec<ModelChoice> = if kind == ProviderKind::Codex {
         let listed = app.codex_models.get_or_insert_with(pdfcraft_ai::codex_models).clone();
-        let default =
-            ModelChoice { id: String::new(), label: tl!("Codex default").to_owned(), note: tl!("The model in Codex's own settings").to_owned() };
+        let default = ModelChoice::new("", tl!("Codex default"), tl!("The model in Codex's own settings"));
         std::iter::once(default).chain(listed).collect()
     } else {
         pdfcraft_ai::claude_models()

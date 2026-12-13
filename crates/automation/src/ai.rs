@@ -45,7 +45,7 @@ impl Automation {
             Some(ProviderKind::Codex) => (pdfcraft_ai::codex_models(), String::new()),
             _ => return Err(ToolError::InvalidArgs(format!("provider {id:?} has no model list; use one of claude, codex"))),
         };
-        let models: Vec<Value> = models.into_iter().map(|m| json!({ "id": m.id, "label": m.label, "note": m.note })).collect();
+        let models: Vec<Value> = models.into_iter().map(|m| json!({ "id": m.id, "label": m.label, "note": m.note, "efforts": m.efforts, "default_effort": m.default_effort, "context_window": m.context_window })).collect();
         Ok(json!({ "models": models, "default": default }))
     }
 }
