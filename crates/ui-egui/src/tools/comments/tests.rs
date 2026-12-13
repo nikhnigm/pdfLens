@@ -674,6 +674,9 @@ fn markup_comment_markers_stay_inside_turned_and_zoomed_pages() {
                 let hit_info = DocInfo { annotations: vec![top, a.clone()], ..info.clone() };
                 let hit_cx = PageCx { info: &hit_info, ..cx };
                 assert_eq!(hit_cx.comment_at(marker.center()).map(|a| a.index), Some(1));
+                // A defined word's underline has no marker: hovering it or its card gives the meaning.
+                let tagged = Annotation { subject: Some("Defined word: review".into()), subtype: "Underline".into(), ..a.clone() };
+                assert!(cx.comment_marker_rect(&tagged).is_none(), "a defined word's underline has no marker");
                 a.contents = None;
                 assert!(cx.comment_marker_rect(&a).is_none(), "plain markup has no marker");
                 a.contents = Some("Review".into());
