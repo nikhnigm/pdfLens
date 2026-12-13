@@ -1,6 +1,7 @@
 //! The crate's integration tests, linked into one test binary.
 
 mod action_failures;
+mod ask;
 mod attachment_key;
 mod automation;
 mod automation_roots;

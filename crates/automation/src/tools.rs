@@ -265,6 +265,19 @@ pub fn tools() -> Vec<ToolDef> {
                 "command": { "type": "string", "description": "For provider custom: the command line to run; it reads the prompt on stdin and prints the answer." },
                 "language": { "type": "string", "description": "Language of the answer. Default English." }
             }), &["word", "sentence"])),
+        t("ask", "Ask about a document", "Ask the user's own model (Claude CLI, Codex CLI or a custom command) question about doc: the text of its pages (all, or pages) goes to that program on stdin with the question, and it may pass them to an online model. Answers from the document, citing pages as p. N where that helps. pages_read lists the 1-based pages sent; partial is true when the document was too large (over about 150,000 tokens) and only its first pages were sent. One run per call: the app's Ask panel keeps a conversation, this doesn't. Fails with the program's error when it is missing, not signed in, or takes over 10 minutes.")
+            // Not read-only: it starts a program the caller names, which may do anything.
+            .destructive()
+            .cmd("ask.toggle")
+            .with(schema(json!({
+                "doc": doc(),
+                "question": { "type": "string", "description": "What to ask." },
+                "pages": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "1-based pages to send. Default all." },
+                "provider": { "type": "string", "enum": ["claude", "codex", "custom"], "description": "Default claude." },
+                "model": { "type": "string", "description": "Model to ask for. Default sonnet for claude, the provider's own default otherwise." },
+                "program": { "type": "string", "description": "Path to claude or codex when it is not on PATH." },
+                "command": { "type": "string", "description": "For provider custom: the command line to run; it reads the prompt on stdin and prints the answer." }
+            }), &["doc", "question"])),
         t("ai_models", "List AI models", "The models Preferences ▸ AI offers for provider: Claude Code's aliases (haiku, sonnet, opus), or the models Codex lists in its own cache on this machine (<CODEX_HOME or ~/.codex>/models_cache.json; empty when Codex has never run here). Each has id (what ai_define's model takes), label and note. default is the model an empty choice means: haiku for claude, Codex's own setting (\"\") for codex. Reads no document and starts no program.")
             .ro()
             .with(schema(json!({
