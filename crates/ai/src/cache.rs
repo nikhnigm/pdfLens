@@ -19,9 +19,10 @@ pub struct Cache {
 
 impl Cache {
     /// The key for `req` asked of `cfg`: the same word in another sentence, or of another model or
-    /// in another language, is another lookup.
+    /// in another language, is another lookup. The leading format number keeps answers saved
+    /// before they carried a respelling from being read as current ones.
     pub fn key(req: &Request, cfg: &ProviderConfig) -> String {
-        [req.word.as_str(), &req.sentence, cfg.kind.id(), &cfg.model, &cfg.custom, &req.language].join("\u{1f}")
+        ["2", req.word.as_str(), &req.sentence, cfg.kind.id(), &cfg.model, &cfg.custom, &req.language].join("\u{1f}")
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
@@ -87,6 +88,13 @@ mod tests {
 
     fn req(sentence: &str) -> Request {
         Request { word: "ephemeral".into(), sentence: sentence.into(), language: "English".into() }
+    }
+
+    #[test]
+    fn old_cache_entries_are_not_reused() {
+        let (r, cfg) = (req("It was ephemeral."), ProviderConfig::default());
+        let before_respellings = [r.word.as_str(), &r.sentence, cfg.kind.id(), &cfg.model, &cfg.custom, &r.language].join("\u{1f}");
+        assert_ne!(Cache::key(&r, &cfg), before_respellings);
     }
 
     #[test]

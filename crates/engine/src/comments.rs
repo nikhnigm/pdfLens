@@ -9,6 +9,7 @@ pub(crate) fn comment_list(doc: &pdfcraft_cos::Document) -> Vec<pdfcraft_render:
             subtype: s.subtype,
             author: s.author,
             contents: s.contents,
+            subject: s.subject,
             modified: s.modified.map(|m| pdfcraft_render::pretty_date(&m)),
             name: s.name,
             in_reply_to: s.in_reply_to,

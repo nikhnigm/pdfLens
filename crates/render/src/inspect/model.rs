@@ -340,6 +340,9 @@ pub struct Annotation {
     pub subtype: String,
     pub author: Option<String>,
     pub contents: Option<String>,
+    /// `/Subj`: the comment type other viewers show ("Underline"), or a tag of our own
+    /// ("Defined word: …").
+    pub subject: Option<String>,
     pub modified: Option<String>,
     /// `/NM` of this annotation, and of the one it replies to (`/IRT`).
     pub name: Option<String>,
@@ -891,6 +894,7 @@ mod review_state_tests {
                 subtype: "Text".into(),
                 author: Some(author.into()),
                 contents: None,
+                subject: None,
                 modified: None,
                 name: Some(nm.into()),
                 in_reply_to: irt.map(Into::into),

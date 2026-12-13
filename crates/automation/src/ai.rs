@@ -32,7 +32,8 @@ impl Automation {
         let req =
             Request { word: word.trim().into(), sentence: a.str("sentence")?.into(), language: a.opt_str("language")?.unwrap_or("English").into() };
         let answer = define(&req, &cfg, None, &AtomicBool::new(false)).map_err(failed)?;
-        Ok(json!({ "meaning": answer.text }))
+        let respelling = answer.respelling.map(|r| json!({ "text": r.text(), "syllables": r.syllables, "stressed": r.stressed }));
+        Ok(json!({ "meaning": answer.text, "respelling": respelling }))
     }
 
     /// The models Preferences ▸ AI lists for `provider`: Claude's aliases, or the models Codex's own

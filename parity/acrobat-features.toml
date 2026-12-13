@@ -10460,3 +10460,27 @@ commands = []
 tools = []
 evidence = []
 notes = ""
+
+[[feature]]
+id = "misc.pronounce"
+title = "Pronounce the defined word"
+area = "N"
+tier = "P3"
+milestone = "none"
+status = "shipped"
+commands = ["ai.define"]
+tools = ["pronounce", "pronounce_voices", "ai_define"]
+evidence = ["crates/automation/tests/it/pronounce.rs::pronounce_says_the_text_once", "crates/automation/tests/it/pronounce.rs::pronounce_passes_the_chosen_voice", "crates/automation/tests/it/pronounce.rs::ai_define_returns_the_respelling", "crates/ai/src/respelling.rs::a_broken_respelling_is_dropped_not_the_meaning", "crates/ui-egui/tests/it/define.rs::clicking_the_speaker_says_the_word_once", "crates/ui-egui/tests/it/define.rs::the_speaker_is_disabled_while_speaking", "crates/ui-egui/tests/it/define.rs::the_respelling_shows_under_the_word", "crates/ui-egui/tests/it/define.rs::closing_the_card_stops_pronouncing", "crates/ui-egui/tests/it/define.rs::ai_preferences_offer_the_pronunciation_voice"]
+notes = "PdfLens addition, not an Acrobat feature. The Define card's speaker says the selected word once in a voice installed on the computer (WinRT on Windows, say on macOS, espeak-ng on Linux; none bundled, nothing sent over the network), and the AI answer adds a respelling shown under the word (syllables split by a middle dot, stressed one bold). Preferences > AI chooses the Pronunciation voice (Automatic or an installed one, which sets the accent). Not on FreeBSD or the web build. Not yet: speaking the respelling, a voice menu on the card."
+
+[[feature]]
+id = "misc.defined-words"
+title = "Underline defined words"
+area = "N"
+tier = "P3"
+milestone = "none"
+status = "shipped"
+commands = ["ai.define"]
+tools = ["defined_words", "defined_word_add", "defined_word_remove"]
+evidence = ["crates/engine/src/defined_words.rs::removal_deletes_from_the_highest_index_down", "crates/automation/tests/it/defined_words.rs::defined_words_survive_save_and_reopen", "crates/automation/tests/it/defined_words.rs::removing_a_word_removes_every_underline", "crates/automation/tests/it/defined_words.rs::wavy_is_saved_as_squiggly", "crates/ui-egui/tests/it/defined_words.rs::defining_underlines_every_occurrence", "crates/ui-egui/tests/it/defined_words.rs::with_saving_off_the_document_is_untouched", "crates/ui-egui/tests/it/defined_words.rs::clicking_an_underline_reopens_its_card", "crates/ui-egui/tests/it/defined_words.rs::the_card_toggle_removes_and_restores", "crates/ui-egui/tests/it/defined_words.rs::the_list_shows_words_and_removes_them", "crates/ui-egui/tests/it/defined_words.rs::removing_with_saving_off_can_be_undone_from_the_notice", "crates/ui-egui/tests/it/define.rs::changing_the_look_restyles_saved_underlines"]
+notes = "PdfLens addition, not an Acrobat feature. A word or phrase looked up with Define is underlined everywhere it appears in the document (whole words, any case). With Save underlines in the PDF on (the default) the underlines are Underline or Squiggly annotations tagged \"Defined word: <phrase>\" with the meaning as their text, one undo step, saved with Ctrl+S; otherwise, or when the file can't take comments, they are drawn on screen only and remembered for the file. Clicking one reopens the Define card from the saved meaning. The mode bar's Defined words list shows each word with its count, jumps to it and removes one or all; the card has a toggle. Preferences > AI sets colour, style (solid or wavy) and thickness. Not yet: finding more than 50,000 places per word."

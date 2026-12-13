@@ -595,6 +595,8 @@ pub struct DocView {
     text_links: HashMap<usize, (Arc<PageText>, Arc<[TextLink]>)>,
     pub(crate) text_failed: HashSet<usize>,
     pub find: Option<Find>,
+    /// The words Define looked up, underlined wherever they appear (`crate::defined_words`).
+    pub(crate) defined: crate::defined_words::ViewWords,
     selection: Option<Selection>,
     /// Select All while scrolling continuously (#2639): the text of every page of the document,
     /// highlighted on each page as its text arrives and copied whole ([`DocView::whole_text`]).
@@ -1102,6 +1104,7 @@ impl DocView {
             text_links: HashMap::new(),
             text_failed: HashSet::new(),
             find: None,
+            defined: Default::default(),
             selection: None,
             all_text: false,
             actions_dismissed: None,

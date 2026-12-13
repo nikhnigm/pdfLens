@@ -148,6 +148,7 @@ impl PdfCraftApp {
             reopen_last_session: false,
             restore_last_view: true,
             last_views: Vec::new(),
+            defined_lists: Default::default(),
             last_session: Default::default(),
             quit_session: None,
             reload_changed_files: true,
@@ -182,6 +183,7 @@ impl PdfCraftApp {
             pinned_tools: Vec::new(),
             pin_tool_search: String::new(),
             toast: None,
+            toast_undo: None,
             toast_script: None,
             script_messages: std::collections::VecDeque::new(),
             script_messages_dropped: 0,
@@ -354,6 +356,7 @@ impl PdfCraftApp {
             ai_cache: Default::default(),
             codex_models: None,
             define_popup: None,
+            pronouncer: Default::default(),
             define_pos: None,
             prefs_show_ai: false,
             redact_pages_draft: RedactPagesDraft::default(),
@@ -472,6 +475,7 @@ impl PdfCraftApp {
         self.script_messages_dropped = self.script_messages_dropped.saturating_add(std::mem::take(&mut self.toast_dropped));
         self.toast = Some((msg.into(), 0.0));
         self.toast_script = None;
+        self.toast_undo = None;
     }
 
     /// Notify with a static message in the UI language.

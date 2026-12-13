@@ -22,8 +22,14 @@ pub struct Request {
 /// The prompt sent to the provider on stdin.
 pub fn prompt(req: &Request) -> String {
     format!(
-        "Give the meaning of the word or phrase \"{}\" as it is used in this sentence: \"{}\". Answer in {}, in one line of plain text, at most two short lines. Start with the meaning itself: no preamble or label such as \"Here:\", no quotes, no markdown.",
-        req.word, req.sentence, req.language
+        "Give the meaning of the word or phrase \"{word}\" as it is used in this sentence: \"{sentence}\". \
+         First line: \"Say: \" and how to say it, respelled in plain letters for a reader of {language}, \
+         syllables separated by \"·\", the stressed syllable between asterisks (for example \"Say: *fu*·koh\" for Foucault). \
+         Then the meaning in {language}, in one line of plain text, at most two short lines. \
+         Start the meaning with the meaning itself: no preamble or label such as \"Here:\", no quotes, no markdown.",
+        word = req.word,
+        sentence = req.sentence,
+        language = req.language
     )
 }
 
@@ -100,6 +106,14 @@ mod tests {
     fn prompt_contains_word_sentence_language_and_rules() {
         let p = prompt(&Request { word: "ephemeral".into(), sentence: "The effect was ephemeral.".into(), language: "English".into() });
         for needle in ["ephemeral", "The effect was ephemeral.", "English", "one line"] {
+            assert!(p.contains(needle), "{needle}");
+        }
+    }
+
+    #[test]
+    fn prompt_asks_for_the_respelling() {
+        let p = prompt(&Request { word: "Foucault".into(), sentence: "Foucault wrote it.".into(), language: "Hindi".into() });
+        for needle in ["Say:", "·", "*", "for a reader of Hindi"] {
             assert!(p.contains(needle), "{needle}");
         }
     }
