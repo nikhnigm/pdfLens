@@ -903,6 +903,8 @@ pub(crate) enum PageMenuAction {
     HandTool,
     MarqueeZoom,
     Copy,
+    /// Ask about the selected text in the Ask panel.
+    AskInChat,
     Paste(usize, [f64; 2]),
     /// Paste the copied comments, centred at this point of the page.
     PasteComments(usize, [f64; 2]),
@@ -930,6 +932,8 @@ pub(crate) struct PageMenuPerms {
     /// Copied comments wait to be pasted, and comments may be added.
     pub can_paste_comments: bool,
     pub has_annotations: bool,
+    /// Text is selected and may be copied: Ask in chat is offered.
+    pub can_ask: bool,
 }
 
 pub(crate) fn default_page_context_menu(ui: &mut egui::Ui, page: usize, at: [f64; 2], perms: PageMenuPerms, action: &mut Option<PageMenuAction>) {
@@ -962,6 +966,13 @@ pub(crate) fn default_page_context_menu(ui: &mut egui::Ui, page: usize, at: [f64
         ui,
         A::Copy,
     );
+    if perms.can_ask {
+        pick(
+            ui.add(egui::Button::new(tl!("Ask in chat")).shortcut_text(crate::commands::command_shortcut_label(ui.ctx(), "ask.toggle"))),
+            ui,
+            A::AskInChat,
+        );
+    }
     pick(
         ui.add_enabled(
             perms.can_paste,
@@ -2244,6 +2255,7 @@ fn draw_pages(
             can_paste,
             can_paste_comments: allowed && can_paste_comments,
             has_annotations: !info.annotations.is_empty(),
+            can_ask: can_copy && view.selected_text().is_some(),
         };
         default_page_context_menu(ui, page, at, perms, &mut page_action);
     });
@@ -3792,6 +3804,7 @@ fn apply_frame_requests(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui, 
         None => {}
     }
     match page_action {
+        Some(PageMenuAction::AskInChat) => app.ask_quote_selection(index),
         Some(PageMenuAction::Copy) => {
             if let Some(sel) = app.views[index].image_selection.clone() {
                 app.copy_page_image(sel.page, sel.index);

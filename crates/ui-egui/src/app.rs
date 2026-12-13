@@ -149,6 +149,11 @@ impl PdfCraftApp {
             restore_last_view: true,
             last_views: Vec::new(),
             defined_lists: Default::default(),
+            asks: Default::default(),
+            ask_store: None,
+            ask_noticed: Default::default(),
+            ask_limit_override: None,
+            ask_delete_all_confirm: false,
             last_session: Default::default(),
             quit_session: None,
             reload_changed_files: true,
@@ -623,6 +628,7 @@ impl PdfCraftApp {
             self.poll_pending_destinations();
         }
         self.check_restored_recent();
+        self.poll_asks(ctx);
         // Chinese wants its own faces before the Japanese ones (one baseline per line).
         let cjk = theme::CjkPreference::for_language(lang.code());
         if !self.styled {

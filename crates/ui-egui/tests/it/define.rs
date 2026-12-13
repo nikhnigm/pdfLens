@@ -29,6 +29,11 @@ fn ai_prefs_round_trip() {
         notice_shown: true,
         voice: Some("hazel".into()),
         underline: Default::default(),
+        ask_notice: false,
+        ask_choices: [("claude".to_owned(), ("sonnet".to_owned(), Some("high".to_owned()))), ("codex".to_owned(), (String::new(), None))]
+            .into_iter()
+            .collect(),
+        ask_favourites: vec!["claude:opus".into()],
     };
     let json = app.persist();
     let mut back = PdfCraftApp::new();

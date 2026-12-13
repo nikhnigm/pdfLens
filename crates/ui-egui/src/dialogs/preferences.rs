@@ -1005,6 +1005,69 @@ fn card_ai(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &mut PrefS
         };
         ctx.label(ui, &count, theme::regular(13.0), t.text_muted);
     });
+    ai_ask_rows(ui, app, ctx, t);
+}
+
+/// Preferences ▸ AI ▸ Ask: the notice before sending a document, and the saved conversations.
+fn ai_ask_rows(ui: &mut egui::Ui, app: &mut PdfCraftApp, ctx: &mut PrefSearchContext, t: &Tokens) {
+    ui.add_space(AI_ROW_GAP * 2.0);
+    ctx.label(ui, tl!("Ask"), theme::semibold(14.0), t.text);
+    ui.add_space(AI_ROW_GAP);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let mut on = app.ai.ask_notice;
+        let label = tl!("Show a notice before sending a document");
+        if crate::hotbar::toggle_switch(ui, &mut on, label, t).changed() {
+            app.ai.ask_notice = on;
+        }
+        ctx.label(ui, label, theme::regular(14.0), t.text);
+    });
+    ui.horizontal(|ui| {
+        ui.add_space(AI_LABEL_WIDTH);
+        ctx.label(ui, tl!("Once per document each session, with its size"), theme::regular(12.0), t.text_muted);
+    });
+    ui.add_space(AI_ROW_GAP);
+    let n = app.ask_saved_count();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        ctx.label(ui, tl!("Saved conversations"), theme::regular(14.0), t.text);
+        let count = crate::i18n::trn(crate::i18n::current(), n as u64, "{n} document", "{n} documents");
+        ctx.label(ui, &count, theme::regular(13.0), t.text_muted);
+        if ui.add_enabled(n > 0, egui::Button::new(tl!("Delete all Ask conversations"))).clicked() {
+            app.ask_delete_all_confirm = true;
+        }
+    });
+    if app.ask_delete_all_confirm {
+        let mut answer = None;
+        let modal = crate::widgets::show_modal(ui.ctx(), "ask-delete-all", |ui| {
+            ui.label(egui::RichText::new(tl!("Delete all Ask conversations?")).font(theme::semibold(15.0)).color(t.text));
+            ui.label(
+                egui::RichText::new(tl!(
+                    "Deletes every saved question and answer. Copies kept by Claude Code or Codex in their own history aren't touched."
+                ))
+                .font(theme::regular(13.0))
+                .color(t.text_muted),
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if widgets::pill_button(ui, tl!("Delete all"), true).clicked() {
+                    answer = Some(true);
+                }
+                if widgets::pill_button(ui, tl!("Cancel"), false).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if modal.should_close() && answer.is_none() {
+            answer = Some(false);
+        }
+        if let Some(yes) = answer {
+            app.ask_delete_all_confirm = false;
+            if yes {
+                app.ask_clear_all();
+            }
+        }
+    }
 }
 
 /// Preferences ▸ AI: the voice Pronounce speaks in (Automatic or an installed voice, which is

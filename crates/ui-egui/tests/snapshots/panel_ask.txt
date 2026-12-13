@@ -1,0 +1,5 @@
+Label = "Ask"
+Button "Close" [off]
+Label = "Ask needs an AI provider"
+Label = "Turn on AI and choose Claude, Codex or a custom command."
+Button "Open Preferences"

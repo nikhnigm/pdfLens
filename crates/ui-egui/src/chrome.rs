@@ -658,6 +658,7 @@ pub fn mode_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                         }
                         // The words underlined in this document, right of the search field.
                         crate::defined_words::top_bar_button(app, ui);
+                        crate::ask::panel::top_bar_button(app, ui);
                     });
                     ui.add_space(8.0);
                     let search_w = (left - MODE_BAR_RIGHT).clamp(0.0, 260.0);

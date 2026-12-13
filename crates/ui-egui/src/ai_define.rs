@@ -7,6 +7,7 @@ use crate::{Dialog, DocView, PdfCraftApp};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use pdfcraft_ai::{AiError, CACHE_FILE, Cache, Definition, ProviderConfig, ProviderKind, Request, define, is_definable, sentence_around};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -33,7 +34,16 @@ pub struct AiPrefs {
     pub voice: Option<String>,
     /// How defined words are underlined.
     pub underline: UnderlinePrefs,
+    /// Ask shows a notice with the size before sending a document (once per document each session).
+    pub ask_notice: bool,
+    /// Ask's last model and reasoning level for each provider, by provider id.
+    pub ask_choices: BTreeMap<String, (String, Option<String>)>,
+    /// Ask's favourite models, as `provider:model`.
+    pub ask_favourites: Vec<String>,
 }
+
+/// The most favourite models kept.
+pub(crate) const MAX_FAVOURITES: usize = 50;
 
 impl Default for AiPrefs {
     fn default() -> Self {
@@ -44,6 +54,9 @@ impl Default for AiPrefs {
             notice_shown: false,
             voice: None,
             underline: UnderlinePrefs::default(),
+            ask_notice: true,
+            ask_choices: BTreeMap::new(),
+            ask_favourites: Vec::new(),
         }
     }
 }
@@ -136,6 +149,9 @@ impl AiPrefs {
             "notice_shown": self.notice_shown,
             "voice": self.voice,
             "underline": self.underline.to_json(),
+            "ask_notice": self.ask_notice,
+            "ask_choices": self.ask_choices.iter().map(|(k, (m, e))| (k.clone(), json!({ "model": m, "effort": e }))).collect::<serde_json::Map<String, Value>>(),
+            "ask_favourites": self.ask_favourites,
         })
     }
 
@@ -154,6 +170,24 @@ impl AiPrefs {
         }
         prefs.voice = text("voice").filter(|v| !v.trim().is_empty());
         prefs.underline = UnderlinePrefs::from_json(&v["underline"]);
+        if let Some(on) = v["ask_notice"].as_bool() {
+            prefs.ask_notice = on;
+        }
+        for (id, c) in v["ask_choices"].as_object().into_iter().flatten() {
+            let Some(kind) = ProviderKind::from_id(id) else { continue };
+            let Some(model) = c["model"].as_str().filter(|m| m.len() <= 200) else { continue };
+            let effort = c["effort"].as_str().filter(|e| !e.is_empty() && e.len() <= 20).map(str::to_owned);
+            prefs.ask_choices.insert(kind.id().to_owned(), (model.to_owned(), effort));
+        }
+        prefs.ask_favourites = v["ask_favourites"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|f| f.len() <= 200 && f.split_once(':').is_some_and(|(p, _)| ProviderKind::from_id(p).is_some()))
+            .map(str::to_owned)
+            .take(MAX_FAVOURITES)
+            .collect();
         // An unknown provider keeps the default provider whole, not its model with another kind.
         if let Some(kind) = v["provider"].as_str().and_then(ProviderKind::from_id) {
             prefs.provider.kind = kind;
@@ -175,6 +209,11 @@ pub(crate) struct AiCache {
 impl AiCache {
     pub(crate) fn path(&self) -> Option<PathBuf> {
         self.dir.as_ref().map(|d| d.join(CACHE_FILE))
+    }
+
+    /// The settings folder the cache (and Ask's conversations) live in, if any.
+    pub(crate) fn dir(&self) -> Option<&std::path::Path> {
+        self.dir.as_deref()
     }
 
     /// The cache, loaded from disk the first time. Without a settings folder it lives in memory.
@@ -317,6 +356,8 @@ pub struct DefinePopup {
     copied_at: Option<f64>,
     /// The document whose word this is (by id: its tab may move or another close).
     doc: pdfcraft_engine::DocId,
+    /// The 0-based page the word is on.
+    page: usize,
 }
 
 impl DefinePopup {
@@ -468,6 +509,7 @@ impl PdfCraftApp {
             job: Some(job),
             copied_at: None,
             doc: self.views[index].id,
+            page: self.views[index].selected_glyphs().map_or(self.views[index].current, |(page, _, _)| page),
         };
         if let Err(e) = std::thread::Builder::new().name("pdfcraft-ai-define".into()).spawn(work) {
             popup.job = None;
@@ -506,6 +548,7 @@ pub(crate) fn open_stored(app: &mut PdfCraftApp, view: usize, phrase: &str, answ
         job: None,
         copied_at: None,
         doc,
+        page: app.views.get(view).map_or(0, |v| v.current),
     });
 }
 
@@ -516,6 +559,8 @@ enum Choice {
     Settings,
     /// Underline the word everywhere, with this meaning, or remove its underlines.
     Underline(String),
+    /// Open Ask with the word quoted.
+    Ask,
 }
 
 /// A quiet 28 × 28 icon button: grey until hovered, then the text colour on a hover wash.
@@ -740,7 +785,9 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
                     }
                     // Underline every place the word appears, or take the underlines away; lit while
                     // they are there.
+                    let mut next = copy.right() + 4.0;
                     if let Some(defined) = underline {
+                        next += ICON_BUTTON + 4.0;
                         let toggle = Rect::from_min_size(pos2(copy.right() + 4.0, copy.top()), Vec2::splat(ICON_BUTTON));
                         let (tip, tint) = match defined {
                             Some(n) => {
@@ -753,6 +800,13 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
                         };
                         if quiet_button(ui, toggle, id.with("underline"), "underline", &tip, tint).clicked() {
                             choice = Some(Choice::Underline(answer.clone()));
+                        }
+                    }
+                    // Carry on in the Ask panel with the word quoted.
+                    if card_view.is_some() {
+                        let ask = Rect::from_min_size(pos2(next, copy.top()), Vec2::splat(ICON_BUTTON));
+                        if quiet_button(ui, ask, id.with("ask"), "messages-square", tl!("Ask in chat"), None).clicked() {
+                            choice = Some(Choice::Ask);
                         }
                     }
                     let gear = Rect::from_min_size(pos2(close.left(), copy.top()), Vec2::splat(ICON_BUTTON));
@@ -837,6 +891,13 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
                 app.remove_defined_with_notice(view, Some(&word));
             } else {
                 app.underline_word(view, &word, cached);
+            }
+        }
+        Some(Choice::Ask) => {
+            if let Some(view) = card_view {
+                let (word, page) = (popup.word.clone(), popup.page);
+                app.define_popup = None;
+                app.ask_quote(view, &word, page);
             }
         }
         Some(Choice::Underline(_)) | None => {}
