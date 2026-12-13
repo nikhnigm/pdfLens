@@ -85,6 +85,33 @@ pub enum Waiting {
 /// A custom command's run: its answer (or error) arrives here; the flag stops it.
 type OneShot = (Receiver<Result<String, String>>, Arc<AtomicBool>);
 
+/// A long-running provider session. The browser build has no processes to start, so there it
+/// is a type with no values: `start_session` always fails, and the methods are never reached.
+#[cfg(not(target_arch = "wasm32"))]
+pub type ProviderSession = pdfcraft_ai::Session;
+#[cfg(target_arch = "wasm32")]
+pub type ProviderSession = NoSession;
+
+/// No session can exist in the browser build.
+#[cfg(target_arch = "wasm32")]
+pub enum NoSession {}
+
+#[cfg(target_arch = "wasm32")]
+impl NoSession {
+    fn send(&self, _: &str, _: &str, _: Option<&str>) {
+        match *self {}
+    }
+    fn set_model(&self, _: &str) -> bool {
+        match *self {}
+    }
+    fn interrupt(&self) {
+        match *self {}
+    }
+    fn events(&self) -> &Receiver<pdfcraft_ai::Event> {
+        match *self {}
+    }
+}
+
 /// An answer on its way.
 pub struct Running {
     /// A custom command's thread; `None` for a session.
@@ -126,7 +153,7 @@ pub struct AskState {
     pub running: Option<Running>,
     pub waiting: Option<Waiting>,
     pub banner: Option<Banner>,
-    pub session: Option<pdfcraft_ai::Session>,
+    pub session: Option<ProviderSession>,
     pub choice: AskChoice,
     /// The last error, shown inline with Retry.
     pub error: Option<String>,
@@ -983,13 +1010,13 @@ fn take_answer(s: &mut AskState) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn start_session(kind: ProviderKind, program: &str, choice: &AskChoice, resume: Option<&str>) -> Result<pdfcraft_ai::Session, String> {
+fn start_session(kind: ProviderKind, program: &str, choice: &AskChoice, resume: Option<&str>) -> Result<ProviderSession, String> {
     let spec = pdfcraft_ai::SessionSpec::new(kind, program, &choice.model, choice.effort.as_deref(), resume);
     pdfcraft_ai::Session::start(&spec, &pdfcraft_ai::ask::system_instructions()).map_err(|e| e.to_string())
 }
 
 #[cfg(target_arch = "wasm32")]
-fn start_session(_: ProviderKind, _: &str, _: &AskChoice, _: Option<&str>) -> Result<pdfcraft_ai::Session, String> {
+fn start_session(_: ProviderKind, _: &str, _: &AskChoice, _: Option<&str>) -> Result<ProviderSession, String> {
     Err(tl!("Ask needs the desktop app").to_owned())
 }
 
