@@ -627,9 +627,13 @@ impl PageCx<'_> {
             .chain(fallback)
     }
 
-    /// A viewer-only marker for commented text markup intersecting the page.
+    /// A viewer-only marker for commented text markup intersecting the page. A defined word's
+    /// underline has none: its text is the word's meaning, which hovering it or its card shows.
     pub(crate) fn comment_marker_rect(&self, a: &Annotation) -> Option<Rect> {
         if !is_markup(&a.subtype) || a.contents.as_deref().is_none_or(|s| s.trim().is_empty()) {
+            return None;
+        }
+        if a.subject.as_deref().and_then(pdfcraft_engine::defined_words::phrase_of).is_some() {
             return None;
         }
         let r = self.screen_rects(a).last()?;
