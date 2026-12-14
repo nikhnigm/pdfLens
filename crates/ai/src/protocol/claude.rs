@@ -6,7 +6,9 @@ use super::{Event, short};
 use serde_json::{Value, json};
 
 /// The arguments for a session: stream-json both ways, partial messages for streaming, and the
-/// same lockdown as Define (no tools, no MCP servers, no slash commands).
+/// same lockdown as Define (no tools, no MCP servers, no slash commands). `--safe-mode` leaves
+/// out the user's own Claude Code setup (CLAUDE.md, hooks, plugins, output style): it would
+/// change how answers read, and its hooks made a session start about three times slower.
 pub fn args(model: &str, effort: Option<&str>, resume: Option<&str>) -> Vec<String> {
     let mut a: Vec<String> = [
         "-p",
@@ -20,6 +22,7 @@ pub fn args(model: &str, effort: Option<&str>, resume: Option<&str>) -> Vec<Stri
         "",
         "--strict-mcp-config",
         "--disable-slash-commands",
+        "--safe-mode",
     ]
     .map(String::from)
     .into();
@@ -131,6 +134,13 @@ mod tests {
         assert_eq!(a.get(at("--model") + 1).map(String::as_str), Some("sonnet"));
         let bare = args("", None, None);
         assert!(!bare.iter().any(|x| x == "--model" || x == "--effort" || x == "--resume"));
+    }
+
+    #[test]
+    fn args_leave_out_the_users_claude_code_setup() {
+        // The user's CLAUDE.md, hooks, plugins and output style would change how answers read.
+        assert!(args("sonnet", None, None).iter().any(|x| x == "--safe-mode"));
+        assert!(args("haiku", None, Some("abc")).iter().any(|x| x == "--safe-mode"));
     }
 
     #[test]
