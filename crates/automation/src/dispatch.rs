@@ -75,6 +75,7 @@ impl Automation {
             "text_word_count" => self.text_word_count(&a)?,
             "ai_define" => self.ai_define(&a)?,
             "ai_models" => self.ai_models(&a)?,
+            "ask" => self.ask(&a)?,
             "pronounce" => self.pronounce(&a)?,
             "pronounce_voices" => self.pronounce_voices()?,
             "defined_words" => self.defined_words(&a)?,

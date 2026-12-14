@@ -610,6 +610,10 @@ impl PdfCraftApp {
                 }
                 return Some(false);
             }
+            "ask.toggle" => {
+                self.toggle_ask();
+                return Some(true);
+            }
             "ai.define" => {
                 if cfg!(target_arch = "wasm32") {
                     self.notify_tr("Define needs the desktop app");

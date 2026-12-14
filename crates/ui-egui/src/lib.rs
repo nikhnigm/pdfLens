@@ -45,6 +45,7 @@ pub use combine_ui::{Columns as CombineColumns, CombineView, Lock as CombineLock
 mod commands;
 pub mod control;
 mod menus;
+pub use ask::{AskChoice, AskState, Banner as AskBanner, Item as AskItem, TextState as AskText, Waiting as AskWaiting};
 pub use menus::APP_NAME;
 mod properties_session;
 /// Header & footer / watermark / background dialog types (tests and automation).
@@ -92,6 +93,7 @@ use theme::{ThemeKind, ThemePreference};
 pub use workflows::ocr_verify::{OcrVerify, Phase};
 
 mod ai_define;
+mod ask;
 mod pronounce;
 pub use ai_define::{AiPrefs, DefinePopup, DefineState};
 mod app;
@@ -479,6 +481,16 @@ pub struct PdfCraftApp {
     pub last_views: Vec<last_view::LastView>,
     /// The words underlined on screen only, by file (see `persist::defined_words`).
     pub(crate) defined_lists: persist::defined_words::SavedLists,
+    /// Ask's state for each open document.
+    pub(crate) asks: ask::Asks,
+    /// Saved Ask conversations, loaded on first use.
+    pub(crate) ask_store: Option<persist::ask::AskStore>,
+    /// Documents whose Ask notice was accepted this session.
+    pub(crate) ask_noticed: std::collections::HashSet<pdfcraft_engine::DocId>,
+    /// For tests: Ask's whole-document limit, in tokens.
+    pub(crate) ask_limit_override: Option<usize>,
+    /// Preferences ▸ AI is asking whether to delete every Ask conversation.
+    pub(crate) ask_delete_all_confirm: bool,
     /// The files open when PdfCraft last closed, read from the settings for
     /// [`PdfCraftApp::reopen_last_files`].
     pub last_session: last_session::LastSession,

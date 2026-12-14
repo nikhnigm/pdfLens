@@ -58,3 +58,33 @@ fn an_oversized_codex_cache_is_not_read() {
     std::fs::write(dir.path().join("models_cache.json"), huge).unwrap();
     assert!(codex_models_in(dir.path()).is_empty());
 }
+
+#[test]
+fn claude_sonnet_has_efforts_haiku_none() {
+    let models = pdfcraft_ai::claude_models();
+    let find = |id: &str| models.iter().find(|m| m.id == id).unwrap().clone();
+    assert_eq!(find("sonnet").efforts, ["low", "medium", "high", "xhigh", "max"]);
+    assert_eq!(find("opus").default_effort.as_deref(), Some("medium"));
+    assert!(find("haiku").efforts.is_empty());
+    assert_eq!(find("haiku").default_effort, None);
+}
+
+#[test]
+fn codex_cache_reads_levels_and_window() {
+    let json = r#"{"models":[{"slug":"gpt-x","display_name":"GPT X","visibility":"list","priority":1,
+        "supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}],"default_reasoning_level":"medium","context_window":272000}]}"#;
+    let m = pdfcraft_ai::codex_models_from_cache(json).remove(0);
+    assert_eq!(m.efforts, ["low", "high"]);
+    assert_eq!(m.default_effort.as_deref(), Some("medium"));
+    assert_eq!(m.context_window, Some(272_000));
+}
+
+#[test]
+fn codex_cache_rejects_bad_levels() {
+    let json = r#"{"models":[{"slug":"gpt-x","visibility":"list",
+        "supported_reasoning_levels":[{"effort":"rm -rf"},{"effort":"low"},{"effort":7}],"default_reasoning_level":"--x","context_window":-5}]}"#;
+    let m = pdfcraft_ai::codex_models_from_cache(json).remove(0);
+    assert_eq!(m.efforts, ["low"]);
+    assert_eq!(m.default_effort, None);
+    assert_eq!(m.context_window, None);
+}

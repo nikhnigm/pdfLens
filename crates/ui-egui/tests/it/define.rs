@@ -29,6 +29,11 @@ fn ai_prefs_round_trip() {
         notice_shown: true,
         voice: Some("hazel".into()),
         underline: Default::default(),
+        ask_notice: false,
+        ask_choices: [("claude".to_owned(), ("sonnet".to_owned(), Some("high".to_owned()))), ("codex".to_owned(), (String::new(), None))]
+            .into_iter()
+            .collect(),
+        ask_favourites: vec!["claude:opus".into()],
     };
     let json = app.persist();
     let mut back = PdfCraftApp::new();
@@ -372,10 +377,8 @@ fn claude_models_are_chosen_from_a_list() {
 
 #[test]
 fn codex_models_come_from_its_own_list() {
-    let codex = vec![
-        pdfcraft_ai::ModelChoice { id: "gpt-6-luna".into(), label: "GPT-6-Luna".into(), note: String::new() },
-        pdfcraft_ai::ModelChoice { id: "gpt-5.6-terra".into(), label: "GPT-5.6-Terra".into(), note: String::new() },
-    ];
+    let codex =
+        vec![pdfcraft_ai::ModelChoice::new("gpt-6-luna", "GPT-6-Luna", ""), pdfcraft_ai::ModelChoice::new("gpt-5.6-terra", "GPT-5.6-Terra", "")];
     let mut h = preferences(ProviderKind::Codex, codex);
     assert_eq!(h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Model").value().as_deref(), Some("Codex default"));
     choose_model(&mut h, "GPT-5.6-Terra");
