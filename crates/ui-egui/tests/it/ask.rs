@@ -447,3 +447,21 @@ fn delete_all_conversations() {
     assert!(turns(h.state()).is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn picker_keeps_its_size_while_open() {
+    // Its dividers once took the height left from the frame before, so the popup grew every frame
+    // until it covered the window.
+    let mut h = harness();
+    h.state_mut().ask_choose(0, AskChoice { provider: ProviderKind::Claude, model: "haiku".into(), effort: None });
+    open(&mut h);
+    h.get_by_label("Choose model").click();
+    h.run_steps(3);
+    let first = h.get_all_by_label("Favourites").next().expect("the rail").rect();
+    h.run_steps(10);
+    assert_eq!(h.get_all_by_label("Favourites").next().expect("the rail").rect(), first);
+    if let Ok(dir) = std::env::var("PDFCRAFT_ASK_SHOTS") {
+        let _gpu = crate::gpu();
+        h.render().unwrap().save(std::path::Path::new(&dir).join("ask-picker.png")).unwrap();
+    }
+}

@@ -121,7 +121,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut PickerState, prefs: &mut AiPre
         state.tab = Tab::Provider(choice.provider);
     }
     ui.set_width(WIDTH);
-    ui.horizontal_top(|ui| {
+    // Where the column dividers go; drawn once the row's height is known.
+    let mut dividers: Vec<f32> = Vec::new();
+    let row = ui.horizontal_top(|ui| {
         // Rail.
         ui.vertical(|ui| {
             ui.set_width(130.0);
@@ -139,7 +141,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut PickerState, prefs: &mut AiPre
                 state.tab = Tab::Provider(ProviderKind::Custom);
             }
         });
-        ui.separator();
+        dividers.push(divider(ui));
         // Models.
         ui.vertical(|ui| {
             ui.set_width(250.0);
@@ -217,7 +219,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut PickerState, prefs: &mut AiPre
                 ProviderKind::Custom => None,
                 kind => state.models(kind).iter().find(|m| m.id == choice.model).and_then(|m| m.default_effort.clone()),
             };
-            ui.separator();
+            dividers.push(divider(ui));
             ui.vertical(|ui| {
                 ui.label(RichText::new(tl!("Reasoning")).font(theme::semibold(12.0)).color(t.text_muted));
                 for e in &efforts {
@@ -234,6 +236,10 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut PickerState, prefs: &mut AiPre
             });
         }
     });
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    for x in dividers {
+        ui.painter().vline(x, row.response.rect.y_range(), stroke);
+    }
     ui.separator();
     ui.horizontal(|ui| {
         let foot = match state.tab {
@@ -247,6 +253,14 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut PickerState, prefs: &mut AiPre
         }
     });
     action
+}
+
+/// Room for a column divider, returning where its line goes. `ui.separator()` would take the
+/// height left in the popup, which is the popup's height from the frame before, so the popup would
+/// grow every frame.
+fn divider(ui: &mut egui::Ui) -> f32 {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.spacing().item_spacing.x, 0.0), Sense::hover());
+    rect.center().x
 }
 
 /// `s` cut to `max` characters with an ellipsis.
