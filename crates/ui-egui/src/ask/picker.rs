@@ -1,7 +1,7 @@
 //! Ask's model picker: providers on a rail, their models with a search field and favourite stars,
 //! and the reasoning levels of the model chosen.
 
-use egui::{Color32, CornerRadius, RichText, Sense, Stroke, vec2};
+use egui::{AtomExt as _, Color32, CornerRadius, RichText, Sense, Stroke, vec2};
 use pdfcraft_ai::{ModelChoice, ProviderKind};
 
 use super::AskChoice;
@@ -192,8 +192,12 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut PickerState, prefs: &mut AiPre
                         }
                         let on = choice.provider == *kind && choice.model == m.id;
                         let text = if m.note.is_empty() { m.label.clone() } else { format!("{}  ·  {}", m.label, m.note) };
-                        let r = ui
-                            .add(egui::Button::selectable(on, RichText::new(text).font(theme::regular(13.0))).min_size(vec2(210.0, 24.0)).truncate());
+                        // The text fills the row and starts at its left, so names of every length line up.
+                        let text = egui::Atom::from(RichText::new(text).font(theme::regular(13.0)))
+                            .atom_grow(true)
+                            .atom_shrink(true)
+                            .atom_align(egui::Align2::LEFT_CENTER);
+                        let r = ui.add(egui::Button::selectable(on, text).min_size(vec2(210.0, 24.0)).truncate());
                         if r.clicked() {
                             let effort = if choice.provider == *kind && m.efforts.contains(&choice.effort.clone().unwrap_or_default()) {
                                 choice.effort.clone()
