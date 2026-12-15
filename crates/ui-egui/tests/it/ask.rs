@@ -465,3 +465,23 @@ fn picker_keeps_its_size_while_open() {
         h.render().unwrap().save(std::path::Path::new(&dir).join("ask-picker.png")).unwrap();
     }
 }
+
+#[test]
+fn picker_model_names_line_up_on_the_left() {
+    // Each row's button is wider than its text, which was centred, so shorter names sat further in.
+    let mut h = harness();
+    h.state_mut().ask_choose(0, AskChoice { provider: ProviderKind::Claude, model: "haiku".into(), effort: None });
+    open(&mut h);
+    h.get_by_label("Choose model").click();
+    h.run_steps(3);
+    let rows: Vec<egui::Rect> = ["Sonnet", "Opus"].iter().map(|m| h.get_all_by_label_contains(m).next().expect("a model row").rect()).collect();
+    let _gpu = crate::gpu();
+    let pixels = h.render().unwrap();
+    // Where the first dark pixel of the row's text is.
+    let ink = |r: &egui::Rect| {
+        (r.left() as u32..r.right() as u32)
+            .find(|&x| (r.top() as u32..r.bottom() as u32).any(|y| pixels.get_pixel(x, y).0[..3].iter().all(|&c| c < 110)))
+    };
+    let (sonnet, opus) = (ink(&rows[0]).expect("Sonnet is drawn"), ink(&rows[1]).expect("Opus is drawn"));
+    assert!(sonnet.abs_diff(opus) <= 1, "Sonnet starts at x={sonnet}, Opus at x={opus}");
+}
