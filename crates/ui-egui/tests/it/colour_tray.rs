@@ -79,6 +79,7 @@ fn the_settings_card_adds_moves_removes_and_resets() {
     assert_eq!(h.state().colour_tray, ColourPalette::default(), "the selected (added) colour is removed");
     h.state_mut().set_option("colour-tray", "#112233").unwrap();
     h.run_steps(3);
+    press(&mut h, "#112233");
     assert!(disabled(&h, "Remove colour"), "the last colour stays");
     press(&mut h, "Reset tray to defaults");
     assert_eq!(h.state().colour_tray, ColourPalette::default());

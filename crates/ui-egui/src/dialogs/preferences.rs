@@ -550,6 +550,13 @@ pub(crate) fn preferences_body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tok
     });
     ui.add_space(12.0);
 
+    // Card 4b: the colour tray every colour button opens
+    let title_tray = tl!("Colour tray");
+    preference_card(ui, t, title_tray, Some("swatch-book"), &mut ctx, |ui, ctx| {
+        card_colour_tray(ui, app, t, ctx);
+    });
+    ui.add_space(12.0);
+
     // Card 5: Fill & Sign
     let title5 = tl!("Fill & Sign");
     preference_card(ui, t, title5, Some("pen-tool"), &mut ctx, |ui, ctx| {
@@ -905,6 +912,72 @@ fn card_identity(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &mut
         ui.add(crate::widgets::line(&mut app.comment_prefs.author).desired_width(240.0).char_limit(crate::MAX_AUTHOR_CHARS)).labelled_by(label.id);
     });
     ctx.checkbox(ui, &mut app.comment_prefs.hide_empty_highlight_hover, tl!("Hide hover previews for highlights without comment text"), t);
+}
+
+/// Content for the Colour tray card: the colours every swatch grid offers, in every document.
+/// A swatch is selected by clicking it; the picker below changes it, and the buttons move,
+/// remove, add and reset (1 to 20 colours, which [`ColourPalette`] enforces too).
+fn card_colour_tray(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &mut PrefSearchContext) {
+    use crate::comments::ColourPalette;
+    ctx.label_secondary(ui, tl!("The colours offered by the colour buttons in every document (up to 20)."), t);
+    ui.add_space(6.0);
+    let selected_id = egui::Id::unique("pdfcraft-preferences-colour-tray-selected");
+    let len = app.colour_tray.colours().len();
+    let mut selected = ui.data(|d| d.get_temp::<Option<usize>>(selected_id)).flatten().filter(|i| *i < len);
+    egui::Grid::new("pdfcraft-preferences-colour-tray").spacing(vec2(6.0, 6.0)).show(ui, |ui| {
+        for (i, c) in app.colour_tray.colours().iter().enumerate() {
+            let on = selected == Some(i);
+            if tray_swatch(ui, *c, on, &ColourPalette::name(c)).clicked() {
+                selected = if on { None } else { Some(i) };
+            }
+            if i % 5 == 4 {
+                ui.end_row();
+            }
+        }
+    });
+    ui.add_space(6.0);
+    if let Some(i) = selected
+        && let Some(c) = app.colour_tray.colours().get(i).copied()
+    {
+        let mut value = crate::comments::color32(c);
+        if egui::widgets::color_picker::color_picker_color32(ui, &mut value, egui::widgets::color_picker::Alpha::Opaque) {
+            // A colour already elsewhere in the tray is refused: the swatch keeps its own.
+            app.colour_tray.set(i, [value.r(), value.g(), value.b()].map(|v| f64::from(v) / 255.0));
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        let at = selected.unwrap_or(usize::MAX);
+        if ui.add_enabled(selected.is_some_and(|i| i > 0), egui::Button::new(tl!("Move left"))).clicked() && app.colour_tray.move_left(at) {
+            selected = Some(at.saturating_sub(1));
+        }
+        if ui.add_enabled(selected.is_some_and(|i| i + 1 < len), egui::Button::new(tl!("Move right"))).clicked() && app.colour_tray.move_right(at) {
+            selected = Some(at.saturating_add(1));
+        }
+        if ui.add_enabled(selected.is_some() && len > 1, egui::Button::new(tl!("Remove colour"))).clicked() && app.colour_tray.remove(at) {
+            selected = None;
+        }
+        let add = ui.add_enabled(!app.colour_tray.is_full(), egui::Button::new(tl!("Add colour")));
+        if add.on_disabled_hover_text(tl!("The colour tray holds up to 20 colours.")).clicked() {
+            selected = app.colour_tray.add_new().or(selected);
+        }
+        if ui.add_enabled(!app.colour_tray.is_default(), egui::Button::new(tl!("Reset tray to defaults"))).clicked() {
+            app.colour_tray = ColourPalette::default();
+            selected = None;
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(selected_id, selected));
+}
+
+/// One round swatch of the Colour tray card; `on` rings it as the selected one.
+fn tray_swatch(ui: &mut egui::Ui, c: [f64; 3], on: bool, name: &str) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
+    ui.painter().circle_filled(r.center(), 10.0, crate::comments::color32(c));
+    ui.painter().circle_stroke(r.center(), 10.0, Stroke::new(1.0, Color32::from_black_alpha(60)));
+    if on || resp.hovered() {
+        ui.painter().circle_stroke(r.center(), 12.5, Stroke::new(2.0, ui.visuals().selection.stroke.color));
+    }
+    resp.on_hover_text(name)
 }
 
 /// Content for Card 5: Fill & Sign
