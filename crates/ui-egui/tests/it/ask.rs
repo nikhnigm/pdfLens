@@ -410,6 +410,31 @@ fn retry_keeps_the_quote_page() {
 }
 
 #[test]
+fn notice_size_is_worked_out_only_while_the_notice_shows() {
+    // Working out what a large document sends searches every page: not on every frame.
+    let mut h = harness_with(long_document(), echo(), true, false, None);
+    h.state_mut().set_ask_limit_for_tests(150);
+    open(&mut h);
+    crate::support::settle(&mut h);
+    assert_eq!(h.state().ask_notice_size(0), None);
+}
+
+#[test]
+fn failed_question_keeps_no_pages_and_retry_keeps_one_note() {
+    let mut h = harness_with(long_document(), fail_command(), true, false, None);
+    h.state_mut().set_ask_limit_for_tests(150);
+    open(&mut h);
+    ask(&mut h, "Who is Anil?");
+    crate::support::wait_until(&mut h, "the error", |app| app.ask_state(0).is_some_and(|s| s.error.is_some()));
+    assert!(h.state().ask_state(0).unwrap().pages_read.is_empty(), "nothing reached the provider");
+    h.state_mut().ask_retry(0);
+    h.run_steps(2);
+    crate::support::wait_until(&mut h, "the error", |app| app.ask_state(0).is_some_and(|s| s.error.is_some() && s.running.is_none()));
+    let notes = h.state().ask_state(0).unwrap().items.iter().filter(|i| matches!(i, AskItem::Note(_))).count();
+    assert_eq!(notes, 1, "{:?}", h.state().ask_state(0).unwrap().items);
+}
+
+#[test]
 fn document_change_shows_refresh_banner() {
     let mut h = harness();
     open(&mut h);

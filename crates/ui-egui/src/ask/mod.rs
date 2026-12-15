@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use pdfcraft_ai::ProviderKind;
 use pdfcraft_ai::ask::{DocText, Role, Turn, doc_tokens};
-use pdfcraft_ai::page_search::{PageRequest, QUESTION_BUDGET, page_runs, pick_pages, where_lines};
+use pdfcraft_ai::page_search::{PageRequest, QUESTION_BUDGET, named_pages, page_runs, pick_pages, where_lines};
 use pdfcraft_engine::DocId;
 
 use crate::PdfCraftApp;
@@ -124,6 +124,8 @@ pub struct Running {
     pub stopped: bool,
     /// Something has arrived for this answer.
     got_any: bool,
+    /// [`AskState::pages_read`] before this question, for when it never reaches the provider.
+    pages_before: Vec<usize>,
 }
 
 impl Drop for Running {
@@ -168,6 +170,8 @@ pub struct AskState {
     pub key: Option<String>,
     /// Pages the provider has (0-based): everything the current session was sent.
     pub pages_read: Vec<usize>,
+    /// The thread note the last question added (which pages it read), so Retry can take it away.
+    page_note: Option<String>,
     /// The stored conversation was looked up.
     loaded: bool,
     /// The document's bytes when its text was read.
@@ -203,6 +207,7 @@ impl AskState {
             hand_off: false,
             key: None,
             pages_read: Vec::new(),
+            page_note: None,
             loaded: false,
             read_bytes: 0,
             check: None,
@@ -489,8 +494,12 @@ impl PdfCraftApp {
     }
 
     /// The size the notice states: estimated tokens and pages of what would be sent.
-    pub(crate) fn ask_notice_size(&self, view: usize) -> Option<(usize, usize)> {
+    pub fn ask_notice_size(&self, view: usize) -> Option<(usize, usize)> {
         let s = self.ask_state(view)?;
+        // Working it out searches a large document: only while the notice shows.
+        if s.waiting != Some(Waiting::Notice) {
+            return None;
+        }
         let TextState::Ready(doc, _) = &s.text else { return None };
         let send = self.ask_document(view, doc, false)?;
         Some((doc_tokens(&send.new), send.new.pages.len()))
@@ -515,6 +524,8 @@ impl PdfCraftApp {
             let at = s.items.len().saturating_sub(1);
             s.items.insert(at, Item::Note(note.clone()));
         }
+        s.page_note = send.thread_note.clone();
+        let pages_before = s.pages_read.clone();
         record_sent(s, &send, follow);
         if !follow {
             s.sent_fingerprint = Some(fingerprint);
@@ -533,9 +544,13 @@ impl PdfCraftApp {
                             program: String::new(),
                             stopped: false,
                             got_any: false,
+                            pages_before,
                         })
                     }
-                    None => s.error = Some(tl!("Couldn't start the command").to_owned()),
+                    None => {
+                        s.pages_read = pages_before;
+                        s.error = Some(tl!("Couldn't start the command").to_owned());
+                    }
                 }
             }
             kind => {
@@ -546,6 +561,7 @@ impl PdfCraftApp {
                     match start_session(kind, &program, &choice, resume.as_deref()) {
                         Ok(session) => s.session = Some(session),
                         Err(e) => {
+                            s.pages_read = pages_before;
                             s.error = Some(e);
                             return;
                         }
@@ -554,7 +570,8 @@ impl PdfCraftApp {
                 if let Some(session) = &s.session {
                     session.send(&out.message, &choice.model, choice.effort.as_deref());
                 }
-                s.running = Some(Running { one_shot: None, resuming, fresh_message: out.fresh, program, stopped: false, got_any: false });
+                s.running =
+                    Some(Running { one_shot: None, resuming, fresh_message: out.fresh, program, stopped: false, got_any: false, pages_before });
             }
         }
     }
@@ -586,6 +603,12 @@ impl PdfCraftApp {
             return;
         }
         s.items.pop();
+        // The pages the failed try read: the new try says its own.
+        if let (Some(Item::Note(n)), Some(p)) = (s.items.last(), &s.page_note)
+            && n == p
+        {
+            s.items.pop();
+        }
         let question = last.text.clone();
         let page = s.quote_page.unwrap_or(0);
         s.quote = last.quote.map(|q| (q, page));
@@ -866,11 +889,15 @@ fn pages_of(doc: &DocText, pages: &[usize]) -> DocText {
 /// doesn't have, at most [`QUESTION_BUDGET`] at a time. `current` is the page on screen.
 fn sending(s: &AskState, doc: &DocText, limit: usize, current: usize, follow: bool) -> Sending {
     if doc_tokens(doc) <= limit {
-        let new = if follow { DocText::default() } else { doc.clone() };
+        // A session started when the document didn't fit gets the pages it lacks.
+        let new =
+            if follow { DocText { pages: doc.pages.iter().filter(|(p, _)| !s.pages_read.contains(p)).cloned().collect() } } else { doc.clone() };
         return Sending { new, all: doc.clone(), ..Sending::default() };
     }
     let have: Vec<usize> = if follow { s.pages_read.clone() } else { Vec::new() };
-    let budget = QUESTION_BUDGET.min(limit.saturating_sub(doc_tokens(&pages_of(doc, &have))));
+    let cap = QUESTION_BUDGET.min(limit);
+    let left = limit.saturating_sub(doc_tokens(&pages_of(doc, &have)));
+    let budget = cap.min(left);
     let turns = s.turns();
     let question = turns.iter().rev().find(|t| t.role == Role::User);
     let req = PageRequest {
@@ -882,8 +909,27 @@ fn sending(s: &AskState, doc: &DocText, limit: usize, current: usize, follow: bo
         budget,
     };
     let pick = pick_pages(doc, &req);
+    let mut new_pages = pick.pages.clone();
+    // The conversation has had as much as the limit allows: the pages the question names and the
+    // quote's page still go.
+    let full = follow && left < cap;
+    if full {
+        let page_count = doc.pages.iter().map(|(p, _)| p.saturating_add(1)).max().unwrap_or(0);
+        let mut used = doc_tokens(&pages_of(doc, &new_pages));
+        for p in named_pages(req.question, page_count).into_iter().chain(s.quote_page) {
+            if have.contains(&p) || new_pages.contains(&p) {
+                continue;
+            }
+            let cost = doc.pages.iter().find(|(q, _)| *q == p).map(|(_, t)| pdfcraft_ai::ask::estimate_tokens(t));
+            if let Some(c) = cost.filter(|c| used.saturating_add(*c) <= cap) {
+                used = used.saturating_add(c);
+                new_pages.push(p);
+            }
+        }
+        new_pages.sort_unstable();
+    }
     let mut all_pages = have.clone();
-    all_pages.extend(&pick.pages);
+    all_pages.extend(&new_pages);
     all_pages.sort_unstable();
     all_pages.dedup();
     let total = doc.pages.len().to_string();
@@ -892,8 +938,8 @@ fn sending(s: &AskState, doc: &DocText, limit: usize, current: usize, follow: bo
         "The document is too large to send whole: these are its pages {} of {total}. Later questions may bring more pages.\n{wheres}",
         page_runs(&all_pages)
     );
-    let range = page_runs(&pick.pages);
-    let thread_note = (!pick.pages.is_empty()).then(|| {
+    let range = page_runs(&new_pages);
+    let read_note = (!new_pages.is_empty()).then(|| {
         if pick.searched > 0 {
             crate::i18n::fmt(
                 "This document is too large to send whole. For this question Ask read pages {range}; {n} of them mention your question's words.",
@@ -903,8 +949,15 @@ fn sending(s: &AskState, doc: &DocText, limit: usize, current: usize, follow: bo
             crate::i18n::fmt("This document is too large to send whole. For this question Ask read pages {range}.", &[("range", &range)])
         }
     });
+    let full_note = full.then(|| {
+        crate::i18n::fmt("This conversation has had as much of the document as it can take; Refresh starts it again from the pages you need.", &[])
+    });
+    let thread_note = match (read_note, full_note) {
+        (Some(r), Some(f)) => Some(format!("{r} {f}")),
+        (r, f) => r.or(f),
+    };
     Sending {
-        new: pages_of(doc, &pick.pages),
+        new: pages_of(doc, &new_pages),
         all: pages_of(doc, &all_pages),
         first_note: Some(first_note.trim_end().to_owned()),
         follow_note: Some(wheres.trim_end().to_owned()).filter(|w| !w.is_empty()),
@@ -971,7 +1024,9 @@ fn take_answer(s: &mut AskState) -> bool {
             }
             Ok(Err(e)) => {
                 s.error = Some(e);
-                s.running = None;
+                if let Some(r) = s.running.take() {
+                    s.pages_read = r.pages_before.clone();
+                }
                 false
             }
             Err(TryRecvError::Empty) => false,
@@ -1023,6 +1078,7 @@ fn take_answer(s: &mut AskState) -> bool {
     let resuming = run.resuming && !run.got_any;
     let fresh = run.fresh_message.clone();
     let program = run.program.clone();
+    let pages_before = run.pages_before.clone();
     match finished {
         Some(Ok(())) => {
             s.running = None;
@@ -1053,6 +1109,7 @@ fn take_answer(s: &mut AskState) -> bool {
                     }
                 }
                 Err(e) => {
+                    s.pages_read = pages_before;
                     s.error = Some(e);
                     s.running = None;
                 }
@@ -1062,6 +1119,9 @@ fn take_answer(s: &mut AskState) -> bool {
         Some(Err(why)) => {
             if got_any {
                 mark_cut_off(s);
+            } else {
+                // Nothing came back: the provider may never have had this question's pages.
+                s.pages_read = pages_before;
             }
             s.error = Some(why);
             s.running = None;
@@ -1142,7 +1202,8 @@ mod tests {
     #[test]
     fn fallback_message_carries_earlier_turns() {
         // A resumed session that turns out to be gone gets a new one: it needs the thread too.
-        let s = restored();
+        let mut s = restored();
+        s.pages_read = vec![0, 1];
         let send = sending(&s, &doc(), DOC_LIMIT, 0, true);
         let out = outgoing(&s, &send, true).unwrap();
         assert_eq!(out.message, "And page 2?", "a follow-up sends only the question");
@@ -1165,6 +1226,28 @@ mod tests {
     }
 
     #[test]
+    fn full_conversation_still_sends_named_pages() {
+        // The session has as much as the limit allows: a named page still goes, and the thread says
+        // how to start over.
+        let long = DocText { pages: (0..30).map(|i| (i, format!("Page {i} is about the weather."))).collect() };
+        let mut s = restored();
+        s.items.push(Item::Turn(Turn { role: Role::User, text: "What does page 25 say?".into(), quote: None }));
+        s.pages_read = (0..15).collect();
+        let send = sending(&s, &long, 100, 3, true);
+        assert_eq!(send.new.pages.iter().map(|(p, _)| *p).collect::<Vec<_>>(), [24]);
+        assert!(send.thread_note.as_deref().is_some_and(|n| n.contains("Refresh")), "{:?}", send.thread_note);
+    }
+
+    #[test]
+    fn fitting_document_fills_in_pages_the_session_lacks() {
+        // Started on a smaller model: the session has page 1 only. Now the document fits.
+        let mut s = restored();
+        s.pages_read = vec![0];
+        let send = sending(&s, &doc(), DOC_LIMIT, 0, true);
+        assert_eq!(send.new.pages.iter().map(|(p, _)| *p).collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
     fn dropping_a_run_cancels_its_command() {
         let (_tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1175,6 +1258,7 @@ mod tests {
             program: String::new(),
             stopped: false,
             got_any: false,
+            pages_before: Vec::new(),
         };
         drop(run);
         assert!(cancel.load(Ordering::Relaxed), "Clear or closing the tab stops the command");
