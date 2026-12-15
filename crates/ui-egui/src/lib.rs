@@ -378,6 +378,8 @@ pub struct PdfCraftApp {
     full_screen_tool: Option<QuickTool>,
     /// Comment author, per-tool colours and widths, pin.
     pub comment_prefs: comments::CommentPrefs,
+    /// The colours every swatch grid offers (Settings ▸ Colour tray), kept across restarts.
+    pub colour_tray: comments::ColourPalette,
     pub(crate) hotbar: hotbar::Hotbar,
     /// Resolved colours, including the current OS theme when following the system.
     pub theme: ThemeKind,

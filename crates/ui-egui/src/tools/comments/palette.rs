@@ -156,11 +156,11 @@ impl ColourPalette {
     }
 
     fn id() -> egui::Id {
-        egui::Id::new("pdfcraft-colour-tray")
+        egui::Id::unique("pdfcraft-colour-tray")
     }
 
     fn saved_id() -> egui::Id {
-        egui::Id::new("pdfcraft-colour-tray-saved")
+        egui::Id::unique("pdfcraft-colour-tray-saved")
     }
 
     /// Make this the set the swatch grids show (the app does this each frame).
