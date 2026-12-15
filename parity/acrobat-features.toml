@@ -4014,6 +4014,18 @@ evidence = ["crates/annot/src/tests.rs::restyle_and_resize_redraw_the_appearance
 notes = "quick-bar colour swatches immediately recolour a selected comment made with the active tool, and set the tool default; fill colour (rectangle, oval, polygon, cloud), opacity (10–100 %) and line thickness per tool; colour from the context menu"
 
 [[feature]]
+id = "comment.colour-tray"
+title = "Customisable colour tray"
+area = "E"
+tier = "P2"
+milestone = "M5"
+status = "shipped"
+commands = []
+tools = []
+evidence = ["crates/ui-egui/tests/it/colour_tray.rs::colour_tray_survives_a_restart_and_bad_settings", "crates/ui-egui/tests/it/colour_tray.rs::colour_tray_option_rejects_junk_unchanged", "crates/ui-egui/tests/it/colour_tray.rs::the_settings_card_adds_moves_removes_and_resets", "crates/ui-egui/tests/it/colour_tray.rs::a_colour_saved_from_the_tray_joins_the_set", "crates/ui-egui/tests/it/control.rs::colour_tray_is_reported_through_the_control_channel"]
+notes = "Settings > Colour tray chooses the colours every colour tray offers (comment tools, Comment Properties, bookmarks, text, redaction, links, form fields), in every document: change, add, remove, move, reset; 1 to 20 colours, kept in the settings, and a missing or malformed set falls back to the built-in ten. The tray's Other colour picker can Save to tray. Headless: the UI option colour-tray (launch flag --colour-tray or ui.set), default or #RRGGBB list, reported by ui.state.colour_tray; it is an app setting, so no document tool. Not yet: per-tool colour sets, and translations of the new labels."
+
+[[feature]]
 id = "comment.lock-comment"
 title = "Lock comments"
 area = "E"

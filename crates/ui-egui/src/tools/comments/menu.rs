@@ -2,8 +2,8 @@ use super::input::delete_selected;
 use super::paint::edit_anchor;
 use super::state::{Composer, ComposerKind, Gesture};
 use super::{
-    Annotation, Color32, ColourPalette, CommentPrefs, CommentTool, DocInfo, DocView, Edit, Rect, ReviewState, Rgb, SELECT_BLUE, Sense, Stroke, color32,
-    defaultable, icons, theme, vec2,
+    Annotation, Color32, ColourPalette, CommentPrefs, CommentTool, DocInfo, DocView, Edit, Rect, ReviewState, Rgb, SELECT_BLUE, Sense, Stroke,
+    color32, defaultable, icons, theme, vec2,
 };
 
 /// Save attachment… and, for a PDF, Open in a new tab, first in a file attachment comment's

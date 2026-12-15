@@ -14,15 +14,29 @@ fn colour_tray_survives_a_restart_and_bad_settings() {
     assert_eq!(app.colour_tray, ColourPalette::default());
     // The default set is not written, so a later default reaches people who never changed it.
     assert!(!app.persist().contains("colour_tray"));
+    // Nor is the default given in whole 0–255 steps, as the option and Settings' picker give it.
+    let hex = ColourPalette::default().to_hex_list();
+    app.set_option("colour-tray", &hex).unwrap();
+    assert!(!app.persist().contains("colour_tray"), "{hex}");
     app.set_option("colour-tray", "#112233,#445566").unwrap();
     let saved = app.persist();
     let mut restored = PdfCraftApp::new();
     restored.restore(&saved);
     assert_eq!(restored.colour_tray.colours(), &[rgb(0x11, 0x22, 0x33), rgb(0x44, 0x55, 0x66)]);
     // Whatever the settings file holds, the tray has between 1 and 20 colours.
-    let huge = format!(r#"{{"colour_tray": [{}]}}"#, vec!["[0.5, 0.5, 0.5]", "[0.1, 0.2, 0.3]"].repeat(5_000).join(","));
-    let many = format!(r#"{{"colour_tray": [{}]}}"#, (0..10_000).map(|i| format!("[{}, 0.5, 0.5]", f64::from(i % 256) / 255.0)).collect::<Vec<_>>().join(","));
-    for bad in ["{not json", r#"{"colour_tray": []}"#, r#"{"colour_tray": "x"}"#, r#"{"colour_tray": [[1e999, 0, 0], ["a", 0, 0], [0.1]]}"#, &huge, &many] {
+    let huge = format!(r#"{{"colour_tray": [{}]}}"#, ["[0.5, 0.5, 0.5]", "[0.1, 0.2, 0.3]"].repeat(5_000).join(","));
+    let many = format!(
+        r#"{{"colour_tray": [{}]}}"#,
+        (0..10_000).map(|i| format!("[{}, 0.5, 0.5]", f64::from(i % 256) / 255.0)).collect::<Vec<_>>().join(",")
+    );
+    for bad in [
+        "{not json",
+        r#"{"colour_tray": []}"#,
+        r#"{"colour_tray": "x"}"#,
+        r#"{"colour_tray": [["a", 0, 0], [0.1], {"x": 1}, [[1, 2, 3]], [1e308, 0, 0]]}"#,
+        &huge,
+        &many,
+    ] {
         let mut app = PdfCraftApp::new();
         app.restore(bad);
         let n = app.colour_tray.colours().len();
@@ -79,7 +93,7 @@ fn the_settings_card_adds_moves_removes_and_resets() {
     assert_eq!(h.state().colour_tray, ColourPalette::default(), "the selected (added) colour is removed");
     h.state_mut().set_option("colour-tray", "#112233").unwrap();
     h.run_steps(3);
-    press(&mut h, "#112233");
+    press(&mut h, "Colour tray: #112233");
     assert!(disabled(&h, "Remove colour"), "the last colour stays");
     press(&mut h, "Reset tray to defaults");
     assert_eq!(h.state().colour_tray, ColourPalette::default());

@@ -46,8 +46,10 @@ impl ColourPalette {
         &self.colours
     }
 
+    /// The built-in set, also as given in whole 0–255 steps (hex, Settings' picker).
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        let default = Self::default();
+        self.colours.len() == default.colours.len() && self.colours.iter().zip(&default.colours).all(|(a, b)| same_colour(a, b))
     }
 
     pub fn is_full(&self) -> bool {
@@ -273,6 +275,14 @@ mod tests {
         let huge = serde_json::Value::Array((0..10_000).map(|i| serde_json::json!([f64::from(i % 256) / 255.0, 0.5, 0.5])).collect());
         let p = ColourPalette::from_json(&huge);
         assert!(!p.colours().is_empty() && p.colours().len() <= MAX_COLOURS);
+    }
+
+    #[test]
+    fn a_rounded_copy_of_the_defaults_is_the_default() {
+        // As given in hex, or edited back in Settings' picker (whole 0–255 steps).
+        let hex = ColourPalette::parse(&ColourPalette::default().to_hex_list()).unwrap();
+        assert!(hex.is_default(), "{}", hex.to_hex_list());
+        assert!(!ColourPalette::new(ColourPalette::default().colours().iter().take(9).copied()).is_default());
     }
 
     #[test]

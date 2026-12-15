@@ -97,6 +97,16 @@ fn settle(h: &mut Harness<'static, PdfCraftApp>) {
 }
 
 #[test]
+fn colour_tray_is_reported_through_the_control_channel() {
+    let (mut h, c) = harness();
+    ok(&mut h, &c, "ui.set", json!({"key":"colour-tray","value":"#112233,#112234,#FFF000"}));
+    // Near-duplicates are dropped, and ui.state shows what was kept.
+    assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["colour_tray"], "#112233,#FFF000");
+    assert!(call(&mut h, &c, "ui.set", json!({"key":"colour-tray","value":"red"})).is_err());
+    assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["colour_tray"], "#112233,#FFF000");
+}
+
+#[test]
 fn comment_pin_is_reported_and_persistent() {
     let (mut h, c) = harness();
     assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["comment_tool_pinned"], false);

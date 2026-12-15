@@ -927,7 +927,9 @@ fn card_colour_tray(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &
     egui::Grid::new("pdfcraft-preferences-colour-tray").spacing(vec2(6.0, 6.0)).show(ui, |ui| {
         for (i, c) in app.colour_tray.colours().iter().enumerate() {
             let on = selected == Some(i);
-            if tray_swatch(ui, *c, on, &ColourPalette::name(c)).clicked() {
+            // Named apart from the other cards' swatches ("Blue" is an underline colour too).
+            let name = ColourPalette::name(c);
+            if tray_swatch(ui, *c, on, &format!("{}: {name}", tl!("Colour tray")), &name).clicked() {
                 selected = if on { None } else { Some(i) };
             }
             if i % 5 == 4 {
@@ -969,9 +971,9 @@ fn card_colour_tray(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &
 }
 
 /// One round swatch of the Colour tray card; `on` rings it as the selected one.
-fn tray_swatch(ui: &mut egui::Ui, c: [f64; 3], on: bool, name: &str) -> egui::Response {
+fn tray_swatch(ui: &mut egui::Ui, c: [f64; 3], on: bool, label: &str, name: &str) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
     ui.painter().circle_filled(r.center(), 10.0, crate::comments::color32(c));
     ui.painter().circle_stroke(r.center(), 10.0, Stroke::new(1.0, Color32::from_black_alpha(60)));
     if on || resp.hovered() {
