@@ -2,8 +2,8 @@ use super::input::delete_selected;
 use super::paint::edit_anchor;
 use super::state::{Composer, ComposerKind, Gesture};
 use super::{
-    Annotation, Color32, CommentPrefs, CommentTool, DocInfo, DocView, Edit, Rect, ReviewState, Rgb, SELECT_BLUE, SWATCHES, Sense, Stroke, color32,
-    defaultable, icons, theme, vec2,
+    Annotation, Color32, ColourPalette, CommentPrefs, CommentTool, DocInfo, DocView, Edit, Rect, ReviewState, Rgb, SELECT_BLUE, Sense, Stroke,
+    color32, defaultable, icons, theme, vec2,
 };
 
 /// Save attachment… and, for a PDF, Open in a new tab, first in a file attachment comment's
@@ -214,10 +214,10 @@ pub fn recent_custom_colours(ctx: &egui::Context) -> Vec<Rgb> {
     ctx.data(|d| d.get_temp::<Vec<Rgb>>(recent_custom_id())).unwrap_or_default()
 }
 
-/// Put `c` first in the recent custom colours (once, at most [`RECENT_CUSTOM`]). Colours that are
-/// already swatches are not repeated there.
+/// Put `c` first in the recent custom colours (once, at most [`RECENT_CUSTOM`]). Colours already
+/// in the colour tray are not repeated there.
 pub fn remember_custom_colour(ctx: &egui::Context, c: Rgb) {
-    if !c.iter().all(|v| v.is_finite()) || SWATCHES.iter().any(|(_, s)| same_colour(s, &c)) {
+    if !c.iter().all(|v| v.is_finite()) || ColourPalette::published(ctx).contains(&c) {
         return;
     }
     let c = c.map(|v| v.clamp(0.0, 1.0));
@@ -266,9 +266,10 @@ fn other_colour_swatch(ui: &mut egui::Ui, open: bool) -> egui::Response {
     resp.on_hover_text(label)
 }
 
-/// A grid of colour swatches with a "+" swatch for "Other colour…" (a full picker, as Acrobat's
-/// quick colours offer) and, once used, the recent custom colours; returns the colour chosen.
-/// The "+" sits in the first row, so the grid is no taller than before until the picker opens.
+/// A grid of the colour tray's swatches (Settings ▸ Colour tray) with a "+" swatch for "Other
+/// colour…" (a full picker, as Acrobat's quick colours offer) and, once used, the recent custom
+/// colours; returns the colour chosen. The "+" ends the first row, so the grid is no taller than
+/// before until the picker opens. The picker's Save to tray adds its colour to the tray for good.
 pub fn swatch_grid(ui: &mut egui::Ui, current: Option<Rgb>) -> Option<Rgb> {
     let mut picked = None;
     let on = |c: &Rgb| current.is_some_and(|cur| same_colour(&cur, c));
@@ -279,12 +280,15 @@ pub fn swatch_grid(ui: &mut egui::Ui, current: Option<Rgb>) -> Option<Rgb> {
     let open_id = base.with("other-colour");
     let value_id = open_id.with("value");
     let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+    let tray = ColourPalette::published(ui.ctx());
+    // After the fifth colour, or the last of a shorter tray.
+    let plus_after = tray.colours().len().min(5).saturating_sub(1);
     egui::Grid::new(base.with("swatches")).spacing(vec2(6.0, 6.0)).show(ui, |ui| {
-        for (i, (name, c)) in SWATCHES.iter().enumerate() {
-            if swatch(ui, *c, on(c), tl!(name)).clicked() {
+        for (i, c) in tray.colours().iter().enumerate() {
+            if swatch(ui, *c, on(c), &ColourPalette::name(c)).clicked() {
                 picked = Some(*c);
             }
-            if i == 4 && other_colour_swatch(ui, open).clicked() {
+            if i == plus_after && other_colour_swatch(ui, open).clicked() {
                 open = !open;
                 // Start from the current colour each time the picker opens.
                 ui.data_mut(|d| d.insert_temp(value_id, current.map_or(Color32::BLACK, color32)));
@@ -312,11 +316,24 @@ pub fn swatch_grid(ui: &mut egui::Ui, current: Option<Rgb>) -> Option<Rgb> {
         egui::widgets::color_picker::color_picker_color32(ui, &mut value, egui::widgets::color_picker::Alpha::Opaque);
         ui.data_mut(|d| d.insert_temp(value_id, value));
         // Dragging in the picker previews nothing; Apply commits once (one undo step).
-        if ui.button(tl!("Apply")).clicked() {
+        ui.horizontal(|ui| {
             let c = rgb_of(value);
-            remember_custom_colour(ui.ctx(), c);
-            picked = Some(c);
-        }
+            if ui.button(tl!("Apply")).clicked() {
+                remember_custom_colour(ui.ctx(), c);
+                picked = Some(c);
+            }
+            // A colour already in the tray just applies; a full tray takes no new one.
+            let known = tray.contains(&c);
+            let save = ui.add_enabled(known || !tray.is_full(), egui::Button::new(tl!("Save to tray")));
+            let save = save.on_hover_text(tl!("Apply, and keep this colour in the colour tray"));
+            let save = save.on_disabled_hover_text(tl!("The colour tray is full. Remove a colour in Settings ▸ Colour tray first."));
+            if save.clicked() {
+                if !known {
+                    ColourPalette::request_save(ui.ctx(), c);
+                }
+                picked = Some(c);
+            }
+        });
     }
     if picked.is_some() {
         open = false;

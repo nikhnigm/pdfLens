@@ -361,6 +361,8 @@ impl PdfCraftApp {
                 };
             }
             ("author", _) => self.comment_prefs.author = value.to_string(),
+            // `--colour-tray "#FFF000,#00AAFF"` or `default`: the colours every swatch grid offers.
+            ("colour-tray", _) => self.colour_tray = comments::ColourPalette::parse(value)?,
             ("folder-collapsed", _) => self.set_folder_collapsed(value)?,
             ("comment-tool-pinned", _) => {
                 self.comment_prefs.pinned = match value {

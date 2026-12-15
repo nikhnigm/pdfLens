@@ -936,3 +936,59 @@ fn insert_text_icon_is_distinct_from_edit_text_and_matches_its_command() {
     assert_eq!(insert, command, "the annotation toolbar and command use the same icon");
     assert!(crate::widgets::icons::exists(insert));
 }
+
+#[test]
+fn the_tray_shows_the_published_set() {
+    use egui_kittest::kittest::Queryable;
+    let set = ColourPalette::new([[0.1, 0.2, 0.3], [0.4, 0.5, 0.6], SWATCHES[0].1]);
+    let mut h = egui_kittest::Harness::new_ui(move |ui| {
+        set.publish(ui.ctx());
+        let _ = swatch_grid(ui, None);
+    });
+    h.run();
+    assert!(h.query_by_label("#1A334D").is_some());
+    assert!(h.query_by_label("#668099").is_some());
+    assert!(h.query_by_label("Yellow").is_some(), "a built-in colour keeps its name");
+    assert!(h.query_by_label("Orange").is_none(), "only the published set is shown");
+    assert!(h.query_by_label("Other colour…").is_some());
+}
+
+#[test]
+fn save_to_tray_applies_and_requests_a_save() {
+    use egui_kittest::kittest::Queryable;
+    let current = [0.2, 0.4, 0.6];
+    let mut h = egui_kittest::Harness::new_ui_state(
+        |ui, picked: &mut Vec<Rgb>| {
+            if let Some(c) = swatch_grid(ui, Some(current)) {
+                picked.push(c);
+            }
+        },
+        Vec::new(),
+    );
+    h.run();
+    h.get_by_label("Other colour…").click();
+    h.run();
+    h.get_by_label("Save to tray").click();
+    h.run();
+    let picked = h.state().clone();
+    assert_eq!(picked.len(), 1, "one choice: {picked:?}");
+    let saved = ColourPalette::take_saved(&h.ctx);
+    assert_eq!(saved.len(), 1);
+    assert!(same_colour(&saved[0], &current));
+    assert!(h.query_by_label("Recent colours").is_none(), "a saved colour is in the tray, not the recent row");
+}
+
+#[test]
+fn save_to_tray_is_disabled_when_full() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let full = ColourPalette::new((0..20u8).map(|i| [f64::from(i) / 20.0, 0.0, 0.0]));
+    let mut h = egui_kittest::Harness::new_ui(move |ui| {
+        full.publish(ui.ctx());
+        let _ = swatch_grid(ui, Some([0.2, 0.4, 0.6]));
+    });
+    h.run();
+    h.get_by_label("Other colour…").click();
+    h.run();
+    assert!(h.get_by_label("Save to tray").accesskit_node().is_disabled());
+    assert!(!h.get_by_label("Apply").accesskit_node().is_disabled());
+}

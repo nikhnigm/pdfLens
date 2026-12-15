@@ -97,6 +97,7 @@ impl PdfCraftApp {
             space_hand: None,
             full_screen_tool: None,
             comment_prefs: Default::default(),
+            colour_tray: Default::default(),
             hotbar: Default::default(),
             theme: ThemeKind::Light,
             // A fresh install follows the desktop's appearance (#1248); saved settings override.
@@ -606,6 +607,12 @@ impl PdfCraftApp {
         #[cfg(test)]
         self.injected_panic(crate::frame_guard::FramePart::Logic);
         self.ctx = Some(ctx.clone());
+        // Colours saved with "Save to tray" last frame join the set, then every swatch grid this
+        // frame shows it.
+        for c in comments::ColourPalette::take_saved(ctx) {
+            self.colour_tray.add(c);
+        }
+        self.colour_tray.publish(ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_script_dialog(ctx);
         #[cfg(not(target_arch = "wasm32"))]
