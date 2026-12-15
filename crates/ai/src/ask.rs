@@ -80,6 +80,24 @@ pub fn first_message(doc: &DocText, partial: Option<&str>, question: &Turn) -> S
     format!("{}\nQuestion:\n{}", opening(doc, partial), follow_up(question))
 }
 
+/// A later question in a session, with the pages it needs that the provider doesn't have yet and
+/// a note (where its words appear) before it. Just the question when there is neither.
+pub fn follow_up_with_pages(pages: &DocText, note: Option<&str>, question: &Turn) -> String {
+    let note = note.map(str::trim).filter(|n| !n.is_empty());
+    if pages.pages.is_empty() && note.is_none() {
+        return follow_up(question);
+    }
+    let mut out = String::new();
+    if !pages.pages.is_empty() {
+        out.push_str("More of the document:\n");
+        out.push_str(&document_block(pages));
+    }
+    if let Some(n) = note {
+        out.push_str(&format!("\nNote: {n}\n"));
+    }
+    format!("{out}\nQuestion:\n{}", follow_up(question))
+}
+
 /// The first message of a session that takes over a conversation: as [`first_message`], with the
 /// earlier turns quoted before the question.
 pub fn first_message_with_history(doc: &DocText, partial: Option<&str>, history: &[Turn], question: &Turn) -> String {
@@ -277,5 +295,19 @@ mod tests {
         let (range, page) = refs[0].clone();
         assert_eq!(&s[range], "p. 2");
         assert_eq!(page, 1);
+    }
+
+    #[test]
+    fn follow_up_with_pages_puts_pages_before_question() {
+        let q = turn(Role::User, "who is anil?");
+        let pages = DocText { pages: vec![(275, "Anil was here".into())] };
+        let note = "\"anil\" appears on 1 page: 276.";
+        let m = follow_up_with_pages(&pages, Some(note), &q);
+        let page = m.find("<page n=\"276\">").unwrap();
+        let noted = m.find(note).unwrap();
+        let question = m.find("Question:\nwho is anil?").unwrap();
+        assert!(page < question && noted < question, "{m}");
+        assert_eq!(follow_up_with_pages(&DocText::default(), None, &q), follow_up(&q));
+        assert_eq!(follow_up_with_pages(&DocText::default(), Some("  "), &q), follow_up(&q));
     }
 }

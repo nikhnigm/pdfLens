@@ -11,6 +11,7 @@ pub mod context;
 pub mod define;
 pub mod error;
 pub mod models;
+pub mod page_search;
 pub mod prompt;
 pub mod protocol;
 pub mod provider;
