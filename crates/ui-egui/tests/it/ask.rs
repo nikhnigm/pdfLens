@@ -57,6 +57,39 @@ fn build(objs: &[String], id: Option<&str>) -> Vec<u8> {
     out
 }
 
+/// An `n`-page document whose page `i` (0-based) says `text(i)`.
+fn many_pages(n: usize, text: impl Fn(usize) -> String) -> Vec<u8> {
+    let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect();
+    let mut objs = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [{}] /Count {n} >>", kids.join(" ")),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    for i in 0..n {
+        let body = format!("BT /F1 12 Tf 40 700 Td ({}) Tj ET", text(i));
+        objs.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents {} 0 R /Resources << /Font << /F1 3 0 R >> >> >>",
+            5 + 2 * i
+        ));
+        objs.push(format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len()));
+    }
+    build(&objs, Some("B16D0C"))
+}
+
+/// Forty pages about the weather; page 30 (1-based) also names Anil, page 25 says "ephemeral".
+fn long_document() -> Vec<u8> {
+    many_pages(40, |i| match i {
+        29 => "Page talks about the weather. Anil was her brother.".to_owned(),
+        24 => "Page talks about the weather. An ephemeral storm.".to_owned(),
+        _ => format!("Page {i} talks about the weather today."),
+    })
+}
+
+/// The last answer in view 0 (the echo provider's copy of the prompt).
+fn last_answer(app: &PdfCraftApp) -> String {
+    turns(app).into_iter().rev().find(|(r, _)| *r == Role::Assistant).map(|t| t.1).unwrap_or_default()
+}
+
 /// A provider that prints back the prompt it was given.
 fn echo() -> String {
     if cfg!(windows) { "cmd /C more".into() } else { "cat".into() }
@@ -325,12 +358,55 @@ fn document_changed_while_closed_shows_refresh_banner() {
 #[test]
 fn too_large_document_reads_visible_pages_and_says_so() {
     let mut h = harness();
-    h.state_mut().set_ask_limit_for_tests(5);
+    // Under the whole document (19 tokens), over its first page (11).
+    h.state_mut().set_ask_limit_for_tests(15);
     open(&mut h);
     ask(&mut h, "Large?");
     wait_answers(&mut h, 1);
     let s = h.state().ask_state(0).unwrap();
     assert!(s.items.iter().any(|i| matches!(i, AskItem::Note(n) if n.contains("too large"))), "{:?}", s.items);
+}
+
+#[test]
+fn too_large_question_finds_a_far_page() {
+    let mut h = harness_with(long_document(), echo(), true, false, None);
+    h.state_mut().set_ask_limit_for_tests(150);
+    open(&mut h);
+    ask(&mut h, "Who is Anil?");
+    wait_answers(&mut h, 1);
+    let prompt = last_answer(h.state());
+    assert!(prompt.contains("<page n=\"30\">"), "{prompt}");
+    assert!(prompt.contains("\"anil\" appears on 1 page: 30."), "{prompt}");
+    let s = h.state().ask_state(0).unwrap();
+    assert!(s.items.iter().any(|i| matches!(i, AskItem::Note(n) if n.contains("mention your question"))), "{:?}", s.items);
+}
+
+#[test]
+fn quote_sends_its_page() {
+    let mut h = harness_with(long_document(), echo(), true, false, None);
+    h.state_mut().set_ask_limit_for_tests(150);
+    open(&mut h);
+    // Words on every page find nothing: only the quote's page brings page 25.
+    h.state_mut().ask_quote(0, "talks about the weather", 24);
+    ask(&mut h, "Why?");
+    wait_answers(&mut h, 1);
+    let prompt = last_answer(h.state());
+    assert!(prompt.contains("<page n=\"25\">"), "{prompt}");
+}
+
+#[test]
+fn retry_keeps_the_quote_page() {
+    let mut h = harness_with(long_document(), echo(), true, false, None);
+    h.state_mut().set_ask_limit_for_tests(150);
+    open(&mut h);
+    h.state_mut().ask_quote(0, "talks about the weather", 24);
+    ask(&mut h, "Why?");
+    wait_answers(&mut h, 1);
+    h.state_mut().ask_retry(0);
+    h.run_steps(2);
+    wait_answers(&mut h, 1);
+    let prompt = last_answer(h.state());
+    assert!(prompt.contains("<page n=\"25\">"), "{prompt}");
 }
 
 #[test]

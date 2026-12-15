@@ -195,6 +195,22 @@ pub fn pick_pages(doc: &DocText, req: &PageRequest) -> PagePick {
     PagePick { pages: chosen, searched, hits }
 }
 
+/// Sorted 0-based pages as the reader counts them, neighbours joined: "1–4, 30".
+pub fn page_runs(pages: &[usize]) -> String {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for &p in pages {
+        match runs.last_mut() {
+            Some((_, end)) if end.checked_add(1) == Some(p) => *end = p,
+            _ => runs.push((p, p)),
+        }
+    }
+    let shown: Vec<String> = runs
+        .into_iter()
+        .map(|(a, b)| if a == b { a.saturating_add(1).to_string() } else { format!("{}–{}", a.saturating_add(1), b.saturating_add(1)) })
+        .collect();
+    shown.join(", ")
+}
+
 /// One line per matched word telling the model every page it is on (1-based), so it can name
 /// pages it wasn't sent.
 pub fn where_lines(hits: &[(String, Vec<usize>)]) -> String {
@@ -295,6 +311,13 @@ mod tests {
         let r = PageRequest { quote_page: Some(3), current: Some(usize::MAX), ..req("page 1 anil", &[], 1000) };
         let pick = pick_pages(&DocText::default(), &r);
         assert!(pick.pages.is_empty() && pick.hits.is_empty());
+    }
+
+    #[test]
+    fn page_runs_join_neighbours() {
+        assert_eq!(page_runs(&[0, 1, 2, 3, 29]), "1–4, 30");
+        assert_eq!(page_runs(&[5]), "6");
+        assert_eq!(page_runs(&[]), "");
     }
 
     #[test]
