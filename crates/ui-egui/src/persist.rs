@@ -1,3 +1,5 @@
+pub mod ask;
+pub mod defined_words;
 pub mod last_session;
 pub mod last_view;
 pub mod paper;

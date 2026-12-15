@@ -563,7 +563,7 @@ fn tool_json(t: &crate::ToolDef) -> Value {
 
 /// Tools that reach outside PdfCraft: they run a program the caller chooses, which may send what
 /// it is given to an online service.
-const OPEN_WORLD: &[&str] = &["ai_define"];
+const OPEN_WORLD: &[&str] = &["ai_define", "ask"];
 
 fn call_result(content: Vec<Content>) -> Value {
     let mut structured = None;
@@ -609,6 +609,13 @@ mod tests {
             (Some(false), Some(true), Some(false)),
             "{a}"
         );
+    }
+
+    #[test]
+    fn ask_is_advertised_as_running_outside_programs() {
+        let def = crate::tools().into_iter().find(|t| t.name == "ask").unwrap();
+        let a = &super::tool_json(&def)["annotations"];
+        assert_eq!((a["readOnlyHint"].as_bool(), a["openWorldHint"].as_bool()), (Some(false), Some(true)), "{a}");
     }
 
     #[test]

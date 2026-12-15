@@ -45,6 +45,7 @@ pub use combine_ui::{Columns as CombineColumns, CombineView, Lock as CombineLock
 mod commands;
 pub mod control;
 mod menus;
+pub use ask::{AskChoice, AskState, Banner as AskBanner, Item as AskItem, TextState as AskText, Waiting as AskWaiting};
 pub use menus::APP_NAME;
 mod properties_session;
 /// Header & footer / watermark / background dialog types (tests and automation).
@@ -92,8 +93,11 @@ use theme::{ThemeKind, ThemePreference};
 pub use workflows::ocr_verify::{OcrVerify, Phase};
 
 mod ai_define;
+mod ask;
+mod pronounce;
 pub use ai_define::{AiPrefs, DefinePopup, DefineState};
 mod app;
+mod defined_words;
 mod frame_guard;
 mod hooks;
 mod persist;
@@ -374,6 +378,8 @@ pub struct PdfCraftApp {
     full_screen_tool: Option<QuickTool>,
     /// Comment author, per-tool colours and widths, pin.
     pub comment_prefs: comments::CommentPrefs,
+    /// The colours every swatch grid offers (Settings ▸ Colour tray), kept across restarts.
+    pub colour_tray: comments::ColourPalette,
     pub(crate) hotbar: hotbar::Hotbar,
     /// Resolved colours, including the current OS theme when following the system.
     pub theme: ThemeKind,
@@ -475,6 +481,18 @@ pub struct PdfCraftApp {
     pub restore_last_view: bool,
     /// How files were last shown, most recent first (see `last_view`).
     pub last_views: Vec<last_view::LastView>,
+    /// The words underlined on screen only, by file (see `persist::defined_words`).
+    pub(crate) defined_lists: persist::defined_words::SavedLists,
+    /// Ask's state for each open document.
+    pub(crate) asks: ask::Asks,
+    /// Saved Ask conversations, loaded on first use.
+    pub(crate) ask_store: Option<persist::ask::AskStore>,
+    /// Documents whose Ask notice was accepted this session.
+    pub(crate) ask_noticed: std::collections::HashSet<pdfcraft_engine::DocId>,
+    /// For tests: Ask's whole-document limit, in tokens.
+    pub(crate) ask_limit_override: Option<usize>,
+    /// Preferences ▸ AI is asking whether to delete every Ask conversation.
+    pub(crate) ask_delete_all_confirm: bool,
     /// The files open when PdfCraft last closed, read from the settings for
     /// [`PdfCraftApp::reopen_last_files`].
     pub last_session: last_session::LastSession,
@@ -532,6 +550,8 @@ pub struct PdfCraftApp {
     /// Search query for the Pin a tool selection dialog.
     pub pin_tool_search: String,
     pub toast: Option<(String, f64)>,
+    /// The on-screen defined words the toast's removal took, by document: its Undo puts them back.
+    pub(crate) toast_undo: Option<(pdfcraft_engine::DocId, Vec<persist::defined_words::WordEntry>)>,
     /// The form script message the toast shows now, if it shows one: drawn with its title and
     /// icon (#4293).
     pub toast_script: Option<pdfcraft_engine::js::Message>,
@@ -852,6 +872,8 @@ pub struct PdfCraftApp {
     pub codex_models: Option<Vec<pdfcraft_ai::ModelChoice>>,
     /// The Define popup, while it is open.
     pub define_popup: Option<DefinePopup>,
+    /// Speaks the defined word (Pronounce), apart from anything else that speaks.
+    pub(crate) pronouncer: pronounce::Pronouncer,
     /// Where the user last dragged the Define popup; later lookups open there.
     pub define_pos: Option<egui::Pos2>,
     /// Preferences opens scrolled to its AI section (the Define card's settings button).

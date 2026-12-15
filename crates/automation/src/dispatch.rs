@@ -75,6 +75,12 @@ impl Automation {
             "text_word_count" => self.text_word_count(&a)?,
             "ai_define" => self.ai_define(&a)?,
             "ai_models" => self.ai_models(&a)?,
+            "ask" => self.ask(&a)?,
+            "pronounce" => self.pronounce(&a)?,
+            "pronounce_voices" => self.pronounce_voices()?,
+            "defined_words" => self.defined_words(&a)?,
+            "defined_word_add" => self.defined_word_add(&a)?,
+            "defined_word_remove" => self.defined_word_remove(&a)?,
             "text_find" => self.text_find(&a)?,
             "text_replace" => self.text_replace(&a)?,
             "page_rotate" => {

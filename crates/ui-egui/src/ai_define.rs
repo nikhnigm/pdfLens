@@ -7,6 +7,7 @@ use crate::{Dialog, DocView, PdfCraftApp};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use pdfcraft_ai::{AiError, CACHE_FILE, Cache, Definition, ProviderConfig, ProviderKind, Request, define, is_definable, sentence_around};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -28,12 +29,101 @@ pub struct AiPrefs {
     pub language: String,
     /// Whether the user has seen [`NOTICE`] after turning Define on.
     pub notice_shown: bool,
+    /// The installed voice Pronounce speaks in, by id; `None` is Automatic (a voice for the
+    /// answer language, else the system's).
+    pub voice: Option<String>,
+    /// How defined words are underlined.
+    pub underline: UnderlinePrefs,
+    /// Ask shows a notice with the size before sending a document (once per document each session).
+    pub ask_notice: bool,
+    /// Ask's last model and reasoning level for each provider, by provider id.
+    pub ask_choices: BTreeMap<String, (String, Option<String>)>,
+    /// Ask's favourite models, as `provider:model`.
+    pub ask_favourites: Vec<String>,
 }
+
+/// The most favourite models kept.
+pub(crate) const MAX_FAVOURITES: usize = 50;
 
 impl Default for AiPrefs {
     fn default() -> Self {
-        Self { enabled: false, provider: ProviderConfig::default(), language: DEFAULT_LANGUAGE.into(), notice_shown: false }
+        Self {
+            enabled: false,
+            provider: ProviderConfig::default(),
+            language: DEFAULT_LANGUAGE.into(),
+            notice_shown: false,
+            voice: None,
+            underline: UnderlinePrefs::default(),
+            ask_notice: true,
+            ask_choices: BTreeMap::new(),
+            ask_favourites: Vec::new(),
+        }
     }
+}
+
+/// Preferences ▸ AI: underlining the words Define looked up, wherever they appear.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UnderlinePrefs {
+    /// Underline defined words at all.
+    pub on: bool,
+    /// sRGB.
+    pub color: [u8; 3],
+    /// A wavy line rather than a straight one.
+    pub wavy: bool,
+    /// 2 pt rather than 1 pt.
+    pub medium: bool,
+    /// Write the underlines into the PDF (saved with it on Ctrl+S), not only on screen.
+    pub save: bool,
+}
+
+impl Default for UnderlinePrefs {
+    fn default() -> Self {
+        Self { on: true, color: [0x1B, 0x63, 0xE0], wavy: false, medium: false, save: true }
+    }
+}
+
+impl UnderlinePrefs {
+    /// How the underlines are drawn and saved.
+    pub fn look(&self) -> pdfcraft_engine::defined_words::Look {
+        pdfcraft_engine::defined_words::Look {
+            color: self.color.map(|c| f32::from(c) / 255.0),
+            wavy: self.wavy,
+            width: if self.medium { 2.0 } else { 1.0 },
+        }
+    }
+
+    fn to_json(self) -> Value {
+        let [r, g, b] = self.color;
+        json!({ "on": self.on, "color": format!("#{r:02X}{g:02X}{b:02X}"), "wavy": self.wavy, "medium": self.medium, "save": self.save })
+    }
+
+    /// The preferences saved in `v`; a missing or damaged value keeps its default.
+    fn from_json(v: &Value) -> Self {
+        let mut p = Self::default();
+        let flag = |key: &str, into: &mut bool| {
+            if let Some(b) = v[key].as_bool() {
+                *into = b;
+            }
+        };
+        flag("on", &mut p.on);
+        flag("wavy", &mut p.wavy);
+        flag("medium", &mut p.medium);
+        flag("save", &mut p.save);
+        if let Some(c) = v["color"].as_str().and_then(parse_rgb) {
+            p.color = c;
+        }
+        p
+    }
+}
+
+/// `#RRGGBB` as bytes.
+pub(crate) fn parse_rgb(s: &str) -> Option<[u8; 3]> {
+    let hex = s.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.is_ascii() {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
 }
 
 impl AiPrefs {
@@ -57,6 +147,11 @@ impl AiPrefs {
             "custom": p.custom,
             "language": self.language,
             "notice_shown": self.notice_shown,
+            "voice": self.voice,
+            "underline": self.underline.to_json(),
+            "ask_notice": self.ask_notice,
+            "ask_choices": self.ask_choices.iter().map(|(k, (m, e))| (k.clone(), json!({ "model": m, "effort": e }))).collect::<serde_json::Map<String, Value>>(),
+            "ask_favourites": self.ask_favourites,
         })
     }
 
@@ -73,6 +168,26 @@ impl AiPrefs {
         if let Some(language) = text("language").filter(|l| !l.trim().is_empty()) {
             prefs.language = language;
         }
+        prefs.voice = text("voice").filter(|v| !v.trim().is_empty());
+        prefs.underline = UnderlinePrefs::from_json(&v["underline"]);
+        if let Some(on) = v["ask_notice"].as_bool() {
+            prefs.ask_notice = on;
+        }
+        for (id, c) in v["ask_choices"].as_object().into_iter().flatten() {
+            let Some(kind) = ProviderKind::from_id(id) else { continue };
+            let Some(model) = c["model"].as_str().filter(|m| m.len() <= 200) else { continue };
+            let effort = c["effort"].as_str().filter(|e| !e.is_empty() && e.len() <= 20).map(str::to_owned);
+            prefs.ask_choices.insert(kind.id().to_owned(), (model.to_owned(), effort));
+        }
+        prefs.ask_favourites = v["ask_favourites"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|f| f.len() <= 200 && f.split_once(':').is_some_and(|(p, _)| ProviderKind::from_id(p).is_some()))
+            .map(str::to_owned)
+            .take(MAX_FAVOURITES)
+            .collect();
         // An unknown provider keeps the default provider whole, not its model with another kind.
         if let Some(kind) = v["provider"].as_str().and_then(ProviderKind::from_id) {
             prefs.provider.kind = kind;
@@ -94,6 +209,11 @@ pub(crate) struct AiCache {
 impl AiCache {
     pub(crate) fn path(&self) -> Option<PathBuf> {
         self.dir.as_ref().map(|d| d.join(CACHE_FILE))
+    }
+
+    /// The settings folder the cache (and Ask's conversations) live in, if any.
+    pub(crate) fn dir(&self) -> Option<&std::path::Path> {
+        self.dir.as_deref()
     }
 
     /// The cache, loaded from disk the first time. Without a settings folder it lives in memory.
@@ -229,14 +349,25 @@ pub struct DefinePopup {
     /// Who is being asked, for the status line while loading.
     provider: String,
     state: DefineState,
+    /// How to say the word, once the answer gave a good respelling.
+    respelling: Option<pdfcraft_ai::Respelling>,
     job: Option<DefineJob>,
     /// When the meaning was copied (egui time), for the check on the copy button.
     copied_at: Option<f64>,
+    /// The document whose word this is (by id: its tab may move or another close).
+    doc: pdfcraft_engine::DocId,
+    /// The 0-based page the word is on.
+    page: usize,
 }
 
 impl DefinePopup {
     pub fn word(&self) -> &str {
         &self.word
+    }
+
+    /// How to say the word, when the answer gave a good respelling.
+    pub fn respelling(&self) -> Option<&pdfcraft_ai::Respelling> {
+        self.respelling.as_ref()
     }
 
     pub fn state(&self) -> &DefineState {
@@ -374,23 +505,62 @@ impl PdfCraftApp {
             model,
             provider: asking,
             state: DefineState::Loading,
+            respelling: None,
             job: Some(job),
             copied_at: None,
+            doc: self.views[index].id,
+            page: self.views[index].selected_glyphs().map_or(self.views[index].current, |(page, _, _)| page),
         };
         if let Err(e) = std::thread::Builder::new().name("pdfcraft-ai-define".into()).spawn(work) {
             popup.job = None;
             popup.state = DefineState::Error(e.to_string());
         }
-        // Replacing the popup drops its job, which stops that lookup.
+        // Replacing the popup drops its job, which stops that lookup, and stops saying its word.
+        self.pronouncer.stop_card();
+        // The voices are listed by the time the word is asked for, so Automatic can pick one.
+        self.pronouncer.want_voices();
         self.define_popup = Some(popup);
         true
     }
 }
 
+/// Open the card of a defined word from its stored answer (`answer`, as the Define cache writes
+/// it), anchored to `rect` on screen: no provider is asked.
+pub(crate) fn open_stored(app: &mut PdfCraftApp, view: usize, phrase: &str, answer: &str, rect: Rect) {
+    let Some(doc) = app.views.get(view).map(|v| v.id) else { return };
+    let parsed = pdfcraft_ai::parse_answer(answer).ok();
+    let (meaning, respelling) = match parsed {
+        Some(a) => (a.meaning, a.respelling),
+        None => (answer.trim().to_owned(), None),
+    };
+    let anchor = if app.define_pos.is_some() { None } else { Some(rect) };
+    app.pronouncer.stop_card();
+    app.pronouncer.want_voices();
+    app.define_popup = Some(DefinePopup {
+        pos: app.define_pos,
+        anchor,
+        size: None,
+        word: phrase.to_owned(),
+        model: String::new(),
+        provider: String::new(),
+        state: DefineState::Answer(meaning),
+        respelling,
+        job: None,
+        copied_at: None,
+        doc,
+        page: app.views.get(view).map_or(0, |v| v.current),
+    });
+}
+
 enum Choice {
     Close,
+    Pronounce,
     Copy(String),
     Settings,
+    /// Underline the word everywhere, with this meaning, or remove its underlines.
+    Underline(String),
+    /// Open Ask with the word quoted.
+    Ask,
 }
 
 /// A quiet 28 × 28 icon button: grey until hovered, then the text colour on a hover wash.
@@ -435,21 +605,47 @@ fn paragraph(ui: &egui::Ui, text: &str, font: egui::FontId, line_height: f32, co
 
 /// Draw the Define popup, if one is open, and take in the provider's answer.
 pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
+    if app.define_popup.is_none() {
+        // The card closed (Close, Escape, Settings): its word stops too.
+        app.pronouncer.stop_card();
+        return;
+    }
+    let speaker = Speaker::of(&app.pronouncer);
+    if speaker.busy {
+        // Speech ends on the speech worker; look again so the speaker comes back.
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
     let Some(popup) = app.define_popup.as_mut() else { return };
+    let mut answered = None;
     if let Some(job) = &popup.job {
         let received = match job.receiver.try_recv() {
-            Ok(result) => Some(result.map(|d| d.text).map_err(|e| e.to_string())),
+            Ok(result) => Some(result.map(|d| (d.text, d.respelling)).map_err(|e| e.to_string())),
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => Some(Err(tl!("The lookup stopped unexpectedly.").to_string())),
         };
         if let Some(result) = received {
             popup.state = match result {
-                Ok(answer) => DefineState::Answer(answer),
+                Ok((answer, respelling)) => {
+                    popup.respelling = respelling.clone();
+                    answered = Some((popup.doc, popup.word.clone(), pdfcraft_ai::Answer { respelling, meaning: answer.clone() }));
+                    DefineState::Answer(answer)
+                }
                 Err(why) => DefineState::Error(why),
             };
             popup.job = None;
         }
     }
+    // A word looked up is underlined wherever it appears.
+    if let Some((doc, word, answer)) = answered
+        && let Some(view) = app.views.iter().position(|v| v.id == doc)
+    {
+        app.define_succeeded(view, &word, &answer);
+    }
+    // The underline toggle: with underlining on, whether the word is underlined, and how often.
+    // Only for the document in front: underlines are changed there.
+    let card_view = app.define_popup.as_ref().and_then(|p| app.active.filter(|&i| app.views.get(i).is_some_and(|v| v.id == p.doc)));
+    let underline = app.define_popup.as_ref().zip(card_view).filter(|_| app.ai.underline.on).map(|(p, i)| app.defined_count(i, &p.word));
+    let Some(popup) = app.define_popup.as_mut() else { return };
     let t = Tokens::get(ctx);
     let screen = ctx.content_rect();
     let size = popup.size.unwrap_or(vec2(CARD_WIDTH, HEIGHT_GUESS));
@@ -501,13 +697,23 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
             let show_model = !popup.model.is_empty() && !matches!(popup.state, DefineState::Error(_));
             let model = show_model.then(|| crate::bidi::layout_ltr(ui, popup.model.clone(), theme::regular(12.0), t.text_faint));
             let model_room = model.as_ref().map_or(0.0, |g| 8.0 + g.size().x);
-            let word_room = (grip.left() - 8.0 - (header.left() + EDGE) - model_room).max(24.0);
+            // Without a respelling the speaker follows the word in the header.
+            let speaker_in_header = popup.respelling.is_none();
+            let speaker_room = if speaker_in_header { 4.0 + ICON_BUTTON } else { 0.0 };
+            let word_room = (grip.left() - 8.0 - (header.left() + EDGE) - model_room - speaker_room).max(24.0);
             let mut job = egui::text::LayoutJob::simple_singleline(popup.word.clone(), theme::semibold(15.0), t.text);
             job.wrap = egui::text::TextWrapping::truncate_at_width(word_room);
             let word = ui.fonts_mut(|f| f.layout_job(job));
             let word_at = pos2(header.left() + EDGE, header.center().y - word.size().y / 2.0);
-            let word_end = word_at.x + word.size().x;
+            let mut word_end = word_at.x + word.size().x;
             ui.painter().galley(word_at, word, t.text);
+            if speaker_in_header {
+                let at = Rect::from_min_size(pos2(word_end + 4.0, header.center().y - ICON_BUTTON / 2.0), Vec2::splat(ICON_BUTTON));
+                if speaker.button(ui, at, id.with("pronounce")).clicked() {
+                    choice = Some(Choice::Pronounce);
+                }
+                word_end = at.right() - 8.0;
+            }
             if let Some(model) = model {
                 ui.painter().galley(pos2(word_end + 8.0, header.center().y - model.size().y / 2.0), model, t.text_faint);
             }
@@ -520,6 +726,21 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
             }
             if quiet_button(ui, close, id.with("close"), "x", tl!("Close"), None).clicked() {
                 choice = Some(Choice::Close);
+            }
+            if let Some(respelling) = &popup.respelling {
+                // Under the word, muted: the syllables, the stressed one bold, then the speaker.
+                let line = respelling_galley(ui, respelling, &t);
+                let (row, resp) = ui.allocate_exact_size(vec2(width, ICON_BUTTON), Sense::hover());
+                let text = respelling.text();
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text.as_str()));
+                let at = pos2(row.left() + EDGE, row.center().y - line.size().y / 2.0);
+                let end = at.x + line.size().x;
+                ui.painter().galley(at, line, t.text_muted);
+                let button = Rect::from_min_size(pos2(end + 2.0, row.top()), Vec2::splat(ICON_BUTTON));
+                if speaker.button(ui, button, id.with("pronounce")).clicked() {
+                    choice = Some(Choice::Pronounce);
+                }
+                ui.add_space(4.0);
             }
             match &popup.state {
                 DefineState::Loading => {
@@ -561,6 +782,32 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
                     let (icon, tip, tint) = if copied { ("check", tl!("Copied"), Some(t.ok)) } else { ("copy", tl!("Copy meaning"), None) };
                     if quiet_button(ui, copy, id.with("copy"), icon, tip, tint).clicked() {
                         choice = Some(Choice::Copy(answer.clone()));
+                    }
+                    // Underline every place the word appears, or take the underlines away; lit while
+                    // they are there.
+                    let mut next = copy.right() + 4.0;
+                    if let Some(defined) = underline {
+                        next += ICON_BUTTON + 4.0;
+                        let toggle = Rect::from_min_size(pos2(copy.right() + 4.0, copy.top()), Vec2::splat(ICON_BUTTON));
+                        let (tip, tint) = match defined {
+                            Some(n) => {
+                                ui.painter().rect_filled(toggle, CornerRadius::same(6), t.accent_soft);
+                                let n = n.to_string();
+                                let tip = crate::i18n::fmt(tl!("Remove underline from all {n} \"{word}\""), &[("n", &n), ("word", &popup.word)]);
+                                (tip, Some(t.accent_text))
+                            }
+                            None => (crate::i18n::fmt(tl!("Underline every \"{word}\""), &[("word", &popup.word)]), None),
+                        };
+                        if quiet_button(ui, toggle, id.with("underline"), "underline", &tip, tint).clicked() {
+                            choice = Some(Choice::Underline(answer.clone()));
+                        }
+                    }
+                    // Carry on in the Ask panel with the word quoted.
+                    if card_view.is_some() {
+                        let ask = Rect::from_min_size(pos2(next, copy.top()), Vec2::splat(ICON_BUTTON));
+                        if quiet_button(ui, ask, id.with("ask"), "messages-square", tl!("Ask in chat"), None).clicked() {
+                            choice = Some(Choice::Ask);
+                        }
                     }
                     let gear = Rect::from_min_size(pos2(close.left(), copy.top()), Vec2::splat(ICON_BUTTON));
                     if quiet_button(ui, gear, id.with("settings"), "settings", tl!("Model settings"), None).clicked() {
@@ -626,15 +873,87 @@ pub(crate) fn show(app: &mut PdfCraftApp, ctx: &egui::Context) {
             ctx.request_repaint_after(Duration::from_secs_f64(COPIED_FOR));
         }
         Some(Choice::Close) => app.define_popup = None,
+        Some(Choice::Pronounce) => {
+            let word = popup.word.clone();
+            let (voice, _) = app.pronunciation_voice();
+            app.pronouncer.say_for_card(&word, voice);
+            ctx.request_repaint();
+        }
         Some(Choice::Settings) => {
             app.define_popup = None;
             app.open_ai_preferences();
         }
-        None => {}
+        // The toggle shows only while the card's document is in front (`card_view`).
+        Some(Choice::Underline(meaning)) if let Some(view) = card_view => {
+            let word = popup.word.clone();
+            let cached = pdfcraft_ai::Answer { respelling: popup.respelling.clone(), meaning }.to_cached();
+            if app.is_defined(view, &word) {
+                app.remove_defined_with_notice(view, Some(&word));
+            } else {
+                app.underline_word(view, &word, cached);
+            }
+        }
+        Some(Choice::Ask) => {
+            if let Some(view) = card_view {
+                let (word, page) = (popup.word.clone(), popup.page);
+                app.define_popup = None;
+                app.ask_quote(view, &word, page);
+            }
+        }
+        Some(Choice::Underline(_)) | None => {}
     }
     if escape {
         app.define_popup = None;
     }
+}
+
+/// The speaker: whether it can be pressed, and what its tooltip (its accessible name) says.
+struct Speaker {
+    busy: bool,
+    enabled: bool,
+    tip: String,
+}
+
+impl Speaker {
+    fn of(pronouncer: &crate::pronounce::Pronouncer) -> Self {
+        let busy = pronouncer.busy();
+        let (enabled, tip) = if busy {
+            (false, tl!("Pronouncing…").to_owned())
+        } else if pronouncer.unavailable() {
+            (false, tl!("Pronounce needs Windows, macOS or Linux").to_owned())
+        } else if let Some(why) = pronouncer.last_error() {
+            (true, format!("{}{why}", tl!("Couldn't pronounce: ")))
+        } else {
+            (true, tl!("Pronounce").to_owned())
+        };
+        Self { busy, enabled, tip }
+    }
+
+    /// The 28 × 28 speaker at `rect`: a quiet button, or a faint icon that can't be pressed.
+    fn button(&self, ui: &mut egui::Ui, rect: Rect, id: egui::Id) -> egui::Response {
+        if self.enabled {
+            return quiet_button(ui, rect, id, "volume-2", &self.tip, None);
+        }
+        let t = Tokens::get(ui.ctx());
+        let resp = ui.interact(rect, id, Sense::hover());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, self.tip.as_str()));
+        crate::icons::paint(ui, rect, "volume-2", 16.0, t.text_faint);
+        resp.on_hover_text(self.tip.as_str())
+    }
+}
+
+/// The respelling as shown: syllables between faint dots, the stressed one in the text colour and
+/// semibold, the others muted.
+fn respelling_galley(ui: &egui::Ui, respelling: &pdfcraft_ai::Respelling, t: &Tokens) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    for (i, syllable) in respelling.syllables.iter().enumerate() {
+        if i > 0 {
+            job.append("·", 0.0, egui::TextFormat::simple(theme::regular(13.0), t.text_faint));
+        }
+        let (font, color) = if Some(i) == respelling.stressed { (theme::semibold(13.0), t.text) } else { (theme::regular(13.0), t.text_muted) };
+        job.append(syllable, 0.0, egui::TextFormat::simple(font, color));
+    }
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 /// A 12 px spinner centred on `center`: a divider-coloured ring with an accent arc that turns
@@ -658,6 +977,21 @@ mod tests {
     use super::*;
 
     const SCREEN: Rect = Rect { min: Pos2::ZERO, max: Pos2 { x: 1200.0, y: 800.0 } };
+
+    #[test]
+    fn underline_prefs_default_and_round_trip() {
+        let p = AiPrefs::default();
+        assert_eq!(p.underline, UnderlinePrefs { on: true, color: [0x1B, 0x63, 0xE0], wavy: false, medium: false, save: true });
+        let mut q = p.clone();
+        q.underline.wavy = true;
+        q.underline.save = false;
+        q.underline.color = [1, 2, 3];
+        assert_eq!(AiPrefs::from_json(&q.to_json()), q);
+        let damaged = AiPrefs::from_json(&json!({"underline": {"color": "nope", "on": 3}}));
+        assert_eq!(damaged.underline, UnderlinePrefs::default());
+        let look = UnderlinePrefs { medium: true, ..UnderlinePrefs::default() }.look();
+        assert_eq!((look.width, look.wavy), (2.0, false));
+    }
 
     #[test]
     fn the_card_opens_12_below_the_selection_with_its_pointer_over_it() {

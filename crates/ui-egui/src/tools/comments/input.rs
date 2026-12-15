@@ -232,6 +232,13 @@ pub(super) fn hover_tip(a: &Annotation, prefs: &CommentPrefs) -> Option<String> 
     if a.is_reply() || a.fill_sign || prefs.hide_empty_highlight_hover && empty_highlight {
         return None;
     }
+    // A defined word's underline is read for its meaning: its text is the stored Define answer,
+    // whose "Say:" line the card shows instead.
+    if a.subject.as_deref().and_then(pdfcraft_engine::defined_words::phrase_of).is_some() {
+        let body = a.contents.clone().unwrap_or_default();
+        let meaning = pdfcraft_ai::parse_answer(&body).map(|answer| answer.meaning).unwrap_or(body);
+        return Some(meaning).filter(|m| !m.trim().is_empty());
+    }
     let who = a.author.clone().unwrap_or_else(|| a.subtype.clone());
     let body = a.contents.clone().unwrap_or_default();
     Some(if body.is_empty() { who } else { format!("{who}\n{body}") })

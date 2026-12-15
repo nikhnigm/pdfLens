@@ -540,7 +540,7 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
             items: &[
                 item("Define word", "book-open", "ai.define", Ready),
                 item("Summarize", "sparkles", "ai.summary", Provider),
-                item("Ask about this document", "message-circle-reply", "ai.ask", Provider),
+                item("Ask about this document", "messages-square", "ask.toggle", Ready),
                 item("Translate", "languages", "ai.translate", Provider),
             ],
         }],
@@ -581,6 +581,17 @@ mod tests {
         let same: Vec<_> = COMMANDS.iter().filter(|c| c.shortcut_for(false) == Some(Shortcut::cmd_shift("D"))).map(|c| c.id).collect();
         assert_eq!(same, ["ai.define"], "⇧⌘D belongs to one command");
         let item = group("ai").into_iter().flat_map(|g| g.sections.iter().flat_map(|s| s.items.iter())).find(|i| i.command == "ai.define");
+        assert!(matches!(item.map(|i| i.availability), Some(Availability::Ready)));
+    }
+
+    #[test]
+    fn ask_is_registered_ready_with_a_free_shortcut() {
+        use crate::commands::{COMMANDS, Shortcut, command};
+        let spec = command("ask.toggle").expect("ask.toggle is registered");
+        assert_eq!(spec.shortcut_for(false), Some(Shortcut::cmd_shift("A")));
+        let same: Vec<_> = COMMANDS.iter().filter(|c| c.shortcut_for(false) == Some(Shortcut::cmd_shift("A"))).map(|c| c.id).collect();
+        assert_eq!(same, ["ask.toggle"], "⇧⌘A belongs to one command");
+        let item = group("ai").into_iter().flat_map(|g| g.sections.iter().flat_map(|s| s.items.iter())).find(|i| i.command == "ask.toggle");
         assert!(matches!(item.map(|i| i.availability), Some(Availability::Ready)));
     }
 

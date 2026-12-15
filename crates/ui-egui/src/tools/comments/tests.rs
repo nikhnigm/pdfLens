@@ -71,6 +71,7 @@ fn an_upright_note_on_a_turned_page_is_in_view_where_it_is_drawn() {
         subtype: "Text".into(),
         author: None,
         contents: None,
+        subject: None,
         modified: None,
         name: None,
         in_reply_to: None,
@@ -119,6 +120,7 @@ fn listed(page: usize, index: usize, contents: &str, parent: Option<(usize, usiz
         subtype: "Text".into(),
         author: None,
         contents: Some(contents.into()),
+        subject: None,
         modified: None,
         name: None,
         in_reply_to: None,
@@ -216,6 +218,7 @@ fn annotation(subtype: &str, contents: Option<&str>, fill_sign: bool) -> Annotat
         subtype: subtype.into(),
         author: None,
         contents: contents.map(str::to_string),
+        subject: None,
         modified: None,
         name: None,
         in_reply_to: None,
@@ -248,6 +251,23 @@ fn the_hover_tip_skips_fill_and_sign_marks_replies_and_bare_highlights_when_aske
     let hide = CommentPrefs { hide_empty_highlight_hover: true, ..CommentPrefs::default() };
     assert_eq!(hover_tip(&bare, &hide), None);
     assert_eq!(hover_tip(&annotation("Highlight", Some("Check this"), false), &hide).as_deref(), Some("Highlight\nCheck this"));
+}
+
+/// A defined word's underline says only its meaning: not its type, author or the answer's "Say:" line.
+#[test]
+fn a_defined_word_underline_tip_is_its_meaning_alone() {
+    let prefs = CommentPrefs::default();
+    let underline = Annotation {
+        subject: Some("Defined word: assertion".into()),
+        author: Some("Ana".into()),
+        ..annotation("Underline", Some("Say: uh\u{b7}*ser*\u{b7}shun\nConfident claim stated as true."), false)
+    };
+    assert_eq!(hover_tip(&underline, &prefs).as_deref(), Some("Confident claim stated as true."));
+    let wavy = Annotation { subject: Some("Defined word: assertion".into()), ..annotation("Squiggly", Some("A claim."), false) };
+    assert_eq!(hover_tip(&wavy, &prefs).as_deref(), Some("A claim."));
+    // Any other underline says what it is and its text, as before.
+    let plain = Annotation { subject: Some("Note".into()), ..annotation("Underline", Some("Say: this"), false) };
+    assert_eq!(hover_tip(&plain, &prefs).as_deref(), Some("Underline\nSay: this"));
 }
 
 fn near(a: Option<([f32; 2], f32)>, b: ([f32; 2], f32)) -> bool {
@@ -423,6 +443,7 @@ fn context_menu_colour_submenu_keeps_its_picker_open_and_a_swatch_closes_the_men
             subtype: "Square".into(),
             author: None,
             contents: None,
+            subject: None,
             modified: None,
             name: None,
             in_reply_to: None,
@@ -624,6 +645,7 @@ fn markup_comment_markers_stay_inside_turned_and_zoomed_pages() {
                     subtype: "Highlight".into(),
                     author: Some("Ada".into()),
                     contents: Some("Review".into()),
+                    subject: None,
                     modified: None,
                     name: None,
                     in_reply_to: None,
@@ -652,6 +674,9 @@ fn markup_comment_markers_stay_inside_turned_and_zoomed_pages() {
                 let hit_info = DocInfo { annotations: vec![top, a.clone()], ..info.clone() };
                 let hit_cx = PageCx { info: &hit_info, ..cx };
                 assert_eq!(hit_cx.comment_at(marker.center()).map(|a| a.index), Some(1));
+                // A defined word's underline has no marker: hovering it or its card gives the meaning.
+                let tagged = Annotation { subject: Some("Defined word: review".into()), subtype: "Underline".into(), ..a.clone() };
+                assert!(cx.comment_marker_rect(&tagged).is_none(), "a defined word's underline has no marker");
                 a.contents = None;
                 assert!(cx.comment_marker_rect(&a).is_none(), "plain markup has no marker");
                 a.contents = Some("Review".into());
@@ -672,6 +697,7 @@ fn stale_comment_state_is_cleared_and_delete_never_hits_non_comment_slots() {
         color: None,
         author: None,
         contents: Some(name.into()),
+        subject: None,
         modified: None,
         in_reply_to: None,
         parent: None,
@@ -756,6 +782,7 @@ fn an_unnamed_shift_clears_state_for_the_old_index() {
         color: None,
         author: None,
         contents: None,
+        subject: None,
         modified: None,
         in_reply_to: None,
         parent: None,
@@ -803,6 +830,7 @@ fn a_replace_text_group_makes_replace_text_defaults() {
         subtype: subtype.into(),
         author: None,
         contents: None,
+        subject: None,
         modified: None,
         name: None,
         in_reply_to: None,
@@ -907,4 +935,60 @@ fn insert_text_icon_is_distinct_from_edit_text_and_matches_its_command() {
     assert_ne!(insert, edit, "adjacent tools need distinct icons");
     assert_eq!(insert, command, "the annotation toolbar and command use the same icon");
     assert!(crate::widgets::icons::exists(insert));
+}
+
+#[test]
+fn the_tray_shows_the_published_set() {
+    use egui_kittest::kittest::Queryable;
+    let set = ColourPalette::new([[0.1, 0.2, 0.3], [0.4, 0.5, 0.6], SWATCHES[0].1]);
+    let mut h = egui_kittest::Harness::new_ui(move |ui| {
+        set.publish(ui.ctx());
+        let _ = swatch_grid(ui, None);
+    });
+    h.run();
+    assert!(h.query_by_label("#1A334D").is_some());
+    assert!(h.query_by_label("#668099").is_some());
+    assert!(h.query_by_label("Yellow").is_some(), "a built-in colour keeps its name");
+    assert!(h.query_by_label("Orange").is_none(), "only the published set is shown");
+    assert!(h.query_by_label("Other colour…").is_some());
+}
+
+#[test]
+fn save_to_tray_applies_and_requests_a_save() {
+    use egui_kittest::kittest::Queryable;
+    let current = [0.2, 0.4, 0.6];
+    let mut h = egui_kittest::Harness::new_ui_state(
+        |ui, picked: &mut Vec<Rgb>| {
+            if let Some(c) = swatch_grid(ui, Some(current)) {
+                picked.push(c);
+            }
+        },
+        Vec::new(),
+    );
+    h.run();
+    h.get_by_label("Other colour…").click();
+    h.run();
+    h.get_by_label("Save to tray").click();
+    h.run();
+    let picked = h.state().clone();
+    assert_eq!(picked.len(), 1, "one choice: {picked:?}");
+    let saved = ColourPalette::take_saved(&h.ctx);
+    assert_eq!(saved.len(), 1);
+    assert!(same_colour(&saved[0], &current));
+    assert!(h.query_by_label("Recent colours").is_none(), "a saved colour is in the tray, not the recent row");
+}
+
+#[test]
+fn save_to_tray_is_disabled_when_full() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let full = ColourPalette::new((0..20u8).map(|i| [f64::from(i) / 20.0, 0.0, 0.0]));
+    let mut h = egui_kittest::Harness::new_ui(move |ui| {
+        full.publish(ui.ctx());
+        let _ = swatch_grid(ui, Some([0.2, 0.4, 0.6]));
+    });
+    h.run();
+    h.get_by_label("Other colour…").click();
+    h.run();
+    assert!(h.get_by_label("Save to tray").accesskit_node().is_disabled());
+    assert!(!h.get_by_label("Apply").accesskit_node().is_disabled());
 }

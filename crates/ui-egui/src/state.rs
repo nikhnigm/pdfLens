@@ -52,6 +52,8 @@ pub enum RightPanel {
     Search,
     /// Compare files: the differences.
     Compare,
+    /// Ask: a conversation with the user's AI provider about the document.
+    Ask,
 }
 
 /// Quick-action bar tools (the vertical floating strip).

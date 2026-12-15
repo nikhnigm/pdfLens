@@ -576,9 +576,9 @@ fn tab(ui: &mut egui::Ui, spec: TabSpec<'_>, close: &mut Option<usize>) -> egui:
     theme::hand(resp).on_hover_text(if dirty { crate::i18n::fmt(tl!("{name} — unsaved changes"), &[("name", &shown)]) } else { shown })
 }
 
-/// Width the print, save and info buttons and their gaps take in the mode bar: three buttons, the
-/// 4 pt `item_spacing` after each of them (three gaps, not two), and the 8 pt spacer.
-const MODE_BAR_RIGHT: f32 = 3.0 * 32.0 + 3.0 * 4.0 + 8.0;
+/// Width the print, save, info and defined-words buttons and their gaps take in the mode bar: four
+/// buttons, the 4 pt `item_spacing` after each of them (four gaps, not three), and the 8 pt spacer.
+const MODE_BAR_RIGHT: f32 = 4.0 * 32.0 + 4.0 * 4.0 + 8.0;
 /// Narrowest search field the mode bar shows; below it the field becomes an icon button.
 const MODE_BAR_SEARCH_MIN: f32 = 140.0;
 
@@ -656,6 +656,9 @@ pub fn mode_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                         if icons::button(ui, "info", 32.0, false, &tip).clicked() {
                             app.dialog = Some(Dialog::Properties(PropsTab::Description));
                         }
+                        // The words underlined in this document, right of the search field.
+                        crate::defined_words::top_bar_button(app, ui);
+                        crate::ask::panel::top_bar_button(app, ui);
                     });
                     ui.add_space(8.0);
                     let search_w = (left - MODE_BAR_RIGHT).clamp(0.0, 260.0);

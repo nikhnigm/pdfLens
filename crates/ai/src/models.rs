@@ -13,11 +13,25 @@ pub struct ModelChoice {
     pub label: String,
     /// One line about it; may be empty.
     pub note: String,
+    /// The reasoning levels the model takes (`--effort` for Claude, `effort` for Codex), in order;
+    /// empty when it takes none.
+    pub efforts: Vec<String>,
+    /// The level an empty choice means, when the model has levels.
+    pub default_effort: Option<String>,
+    /// How many tokens the model reads at most, when its provider says.
+    pub context_window: Option<u64>,
 }
 
 impl ModelChoice {
-    fn new(id: &str, label: &str, note: &str) -> Self {
-        Self { id: id.to_owned(), label: label.to_owned(), note: note.to_owned() }
+    /// A choice with no reasoning levels and no known context window.
+    pub fn new(id: &str, label: &str, note: &str) -> Self {
+        Self { id: id.to_owned(), label: label.to_owned(), note: note.to_owned(), efforts: Vec::new(), default_effort: None, context_window: None }
+    }
+
+    fn with_efforts(mut self, efforts: &[&str], default: &str) -> Self {
+        self.efforts = efforts.iter().map(|e| (*e).to_owned()).collect();
+        self.default_effort = Some(default.to_owned());
+        self
     }
 }
 
@@ -27,12 +41,18 @@ pub const CODEX_MODELS_CACHE: &str = "models_cache.json";
 /// Codex's cache is a few dozen KB; anything far larger is not it and is not read.
 const MAX_CACHE_BYTES: u64 = 8 * 1024 * 1024;
 
+/// The levels `claude --effort` takes (Claude Code 2.1).
+const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// The most reasoning levels kept for one Codex model.
+const MAX_EFFORTS: usize = 10;
+
 /// Claude Code's model aliases, fastest first. They always mean the newest model of each family.
 pub fn claude_models() -> Vec<ModelChoice> {
     vec![
         ModelChoice::new("haiku", "Haiku", "Fastest and cheapest"),
-        ModelChoice::new("sonnet", "Sonnet", "Balanced"),
-        ModelChoice::new("opus", "Opus", "Most capable, slowest"),
+        ModelChoice::new("sonnet", "Sonnet", "Balanced").with_efforts(&CLAUDE_EFFORTS, "medium"),
+        ModelChoice::new("opus", "Opus", "Most capable, slowest").with_efforts(&CLAUDE_EFFORTS, "medium"),
     ]
 }
 
@@ -50,7 +70,23 @@ pub fn codex_models_from_cache(json: &str) -> Vec<ModelChoice> {
             let label = m.get("display_name").and_then(serde_json::Value::as_str).map(|s| short(s, 80)).filter(|s| !s.is_empty());
             let note = m.get("description").and_then(serde_json::Value::as_str).map(|s| short(s, 160)).unwrap_or_default();
             let priority = m.get("priority").and_then(serde_json::Value::as_i64).unwrap_or(i64::MAX);
-            Some((priority, ModelChoice { id: id.to_owned(), label: label.unwrap_or_else(|| id.to_owned()), note }))
+            let efforts: Vec<String> = m
+                .get("supported_reasoning_levels")
+                .and_then(serde_json::Value::as_array)
+                .map(|levels| {
+                    levels
+                        .iter()
+                        .filter_map(|l| l.get("effort").and_then(serde_json::Value::as_str))
+                        .filter(|e| is_effort(e))
+                        .take(MAX_EFFORTS)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let default_effort = m.get("default_reasoning_level").and_then(serde_json::Value::as_str).filter(|e| is_effort(e)).map(str::to_owned);
+            let context_window = m.get("context_window").and_then(serde_json::Value::as_u64).filter(|w| *w > 0);
+            let label = label.unwrap_or_else(|| id.to_owned());
+            Some((priority, ModelChoice { id: id.to_owned(), label, note, efforts, default_effort, context_window }))
         })
         .collect();
     listed.sort_by_key(|(priority, _)| *priority);
@@ -80,6 +116,11 @@ pub fn codex_models() -> Vec<ModelChoice> {
 /// A plain model name: 1 to 100 letters, digits, `.`, `_`, `-` or `:`, not starting with `-`.
 fn is_model_name(s: &str) -> bool {
     (1..=100).contains(&s.len()) && !s.starts_with('-') && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':'))
+}
+
+/// A reasoning level name: 1 to 20 lowercase letters.
+fn is_effort(s: &str) -> bool {
+    (1..=20).contains(&s.len()) && s.chars().all(|c| c.is_ascii_lowercase())
 }
 
 /// `s` trimmed, without control characters, cut to `max` characters.

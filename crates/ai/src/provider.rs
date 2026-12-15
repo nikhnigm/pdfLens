@@ -60,6 +60,10 @@ pub struct Invocation {
 
 /// The command line for `cfg`. Claude runs with no tools and no MCP servers, and Codex in its
 /// read-only sandbox, since a definition needs neither files nor a shell.
+///
+/// Claude also runs with `--safe-mode`, so the user's own `CLAUDE.md`, hooks, plugins and output
+/// style don't shape the answer or slow the start (hooks can make it several times slower).
+/// Subscription sign-in and `--model` still work there. Not `--bare`, which needs an API key.
 pub fn invocation(cfg: &ProviderConfig) -> Result<Invocation, AiError> {
     let program = |default: &str| if cfg.program.trim().is_empty() { default.to_owned() } else { cfg.program.trim().to_owned() };
     let model = cfg.model.trim();
@@ -69,7 +73,9 @@ pub fn invocation(cfg: &ProviderConfig) -> Result<Invocation, AiError> {
             if !model.is_empty() {
                 args.extend(["--model".to_owned(), model.to_owned()]);
             }
-            args.extend(["--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"].map(String::from));
+            args.extend(
+                ["--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--safe-mode"].map(String::from),
+            );
             Ok(Invocation { program: program("claude"), args })
         }
         ProviderKind::Codex => {
@@ -101,7 +107,18 @@ mod tests {
     fn invocation_claude_default() {
         let (program, a) = args(&ProviderConfig::default());
         assert_eq!(program, "claude");
-        assert_eq!(a, ["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]);
+        assert_eq!(
+            a,
+            ["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--safe-mode"]
+        );
+    }
+
+    #[test]
+    fn invocation_claude_runs_in_safe_mode() {
+        for model in ["haiku", ""] {
+            let cfg = ProviderConfig { model: model.into(), ..ProviderConfig::default() };
+            assert!(args(&cfg).1.contains(&"--safe-mode".to_owned()), "model {model:?}");
+        }
     }
 
     #[test]

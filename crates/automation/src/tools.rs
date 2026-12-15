@@ -252,7 +252,7 @@ pub fn tools() -> Vec<ToolDef> {
                 "generation":{"type":"integer","minimum":0,"description":"Use generation returned by object_list to reject a stale selection."}}), &["doc","page"])),
         t("object_paste", "Paste copied objects", "Edit ▸ Paste of what object_copy copied, onto page of doc as page content that draws the same: where it was, or on the page it came from 18 points down and to the right, and 18 more for each further paste onto the same page; centred when that would leave it off the page. Resources join the page's under names that don't clash; into another document the fonts, images and other objects they use are copied (each once, sharing what is there; refused past 20,000 objects or 256 MB). Pasted content is untagged and in no layer. One undo step.")
             .with(schema(json!({"doc":doc(),"page":{"type":"integer","minimum":1}}), &["doc","page"])),
-        t("ai_define", "Define a word", "Ask the user's own model (Claude CLI, Codex CLI or a custom command) for the meaning of word as used in sentence, in one line. Runs that program (program or command, when given, chooses which) and sends it word and sentence on stdin, which it may pass to an online model. Fails with the program's error when it is missing, not signed in, or takes over 60 s.")
+        t("ai_define", "Define a word", "Ask the user's own model (Claude CLI, Codex CLI or a custom command) for the meaning of word as used in sentence, in one line, and how to say it: respelling is its syllables (text joined by ·) with the stressed one's index, or null when the model gave none. Runs that program (program or command, when given, chooses which) and sends it word and sentence on stdin, which it may pass to an online model. Fails with the program's error when it is missing, not signed in, or takes over 60 s.")
             // Not read-only: it starts a program the caller names, which may do anything.
             .destructive()
             .cmd("ai.define")
@@ -265,11 +265,49 @@ pub fn tools() -> Vec<ToolDef> {
                 "command": { "type": "string", "description": "For provider custom: the command line to run; it reads the prompt on stdin and prints the answer." },
                 "language": { "type": "string", "description": "Language of the answer. Default English." }
             }), &["word", "sentence"])),
+        t("ask", "Ask about a document", "Ask the user's own model (Claude CLI, Codex CLI or a custom command) question about doc: the text of its pages (all, or pages) goes to that program on stdin with the question, and it may pass them to an online model. Answers from the document, citing pages as p. N where that helps. pages_read lists the 1-based pages sent; partial is true when the document was too large (over about 150,000 tokens): then the pages the question names, the pages that best match its words, and its first pages were sent. One run per call: the app's Ask panel keeps a conversation, this doesn't. Fails with the program's error when it is missing, not signed in, or takes over 10 minutes.")
+            // Not read-only: it starts a program the caller names, which may do anything.
+            .destructive()
+            .cmd("ask.toggle")
+            .with(schema(json!({
+                "doc": doc(),
+                "question": { "type": "string", "description": "What to ask." },
+                "pages": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "1-based pages to send. Default all." },
+                "provider": { "type": "string", "enum": ["claude", "codex", "custom"], "description": "Default claude." },
+                "model": { "type": "string", "description": "Model to ask for. Default sonnet for claude, the provider's own default otherwise." },
+                "program": { "type": "string", "description": "Path to claude or codex when it is not on PATH." },
+                "command": { "type": "string", "description": "For provider custom: the command line to run; it reads the prompt on stdin and prints the answer." }
+            }), &["doc", "question"])),
         t("ai_models", "List AI models", "The models Preferences ▸ AI offers for provider: Claude Code's aliases (haiku, sonnet, opus), or the models Codex lists in its own cache on this machine (<CODEX_HOME or ~/.codex>/models_cache.json; empty when Codex has never run here). Each has id (what ai_define's model takes), label and note. default is the model an empty choice means: haiku for claude, Codex's own setting (\"\") for codex. Reads no document and starts no program.")
             .ro()
             .with(schema(json!({
                 "provider": { "type": "string", "enum": ["claude", "codex"], "description": "Whose models to list." }
             }), &["provider"])),
+        t("pronounce", "Pronounce a word", "Say text (a word or short phrase, 1–200 characters on one line) once, aloud on this computer, in voice (an id from pronounce_voices; default the system's voice). Returns when it has been said (at most 30 s). Uses installed voices only: none are bundled, nothing is sent over the network.")
+            .with(schema(json!({
+                "text": { "type": "string", "description": "What to say." },
+                "voice": { "type": "string", "description": "A voice id from pronounce_voices." }
+            }), &["text"])),
+        t("pronounce_voices", "List voices", "The voices pronounce can use on this computer: id, name and language (a BCP 47 tag such as en-GB, which gives the accent). supported is false where speech is not available (FreeBSD, the web build). Says nothing.")
+            .ro()
+            .with(schema(json!({}), &[])),
+        t("defined_words", "List defined words", "The words and phrases doc's own underlines record as defined (annotations whose subject is \"Defined word: <phrase>\"), each with how often it appears (occurrences: one per line of a match), on how many pages, and its meaning (the underline's text). capped: some phrase appears more than 50,000 times and was counted no further.")
+            .ro()
+            .with(schema(json!({ "doc": doc() }), &["doc"])),
+        t("defined_word_add", "Underline a defined word", "Underline every occurrence of text (1–3 words; whole words, any case) in doc. With save (default true) each page gets one Underline annotation (a Squiggly one for style wavy) whose subject is \"Defined word: <text>\" and whose text is meaning, as one undo step; with save false nothing changes and only the count is returned. Fails when text does not appear. Does not ask any AI: give the meaning yourself (ai_define gives one).")
+            .with(schema(json!({ "doc": doc(),
+                "text": { "type": "string", "description": "The word or phrase, 1-3 words." },
+                "meaning": { "type": "string", "description": "Its meaning, kept as the underlines' text." },
+                "save": { "type": "boolean", "description": "Write the underlines into the document (default true)." },
+                "color": { "type": "string", "description": "#RRGGBB, default #1B63E0." },
+                "style": { "type": "string", "enum": ["solid", "wavy"] },
+                "width": { "type": "string", "enum": ["thin", "medium"] }
+            }), &["doc", "text"])),
+        t("defined_word_remove", "Remove a defined word", "Delete the defined-word underlines of text, or of every defined word with all, as one undo step. Fails when text is not a defined word in doc.")
+            .with(schema(json!({ "doc": doc(),
+                "text": { "type": "string", "description": "The defined word or phrase." },
+                "all": { "type": "boolean", "description": "Every defined word." }
+            }), &["doc"])),
         t("text_word_count", "Word count", "Count Unicode words and characters on selected pages (default all), with totals and per-page counts. Table/code exclusions use PDF structure tags, not visual guesses; unclassified text is retained. Image exclusion removes Figure-tagged and invisible/OCR text. Does not run OCR. Copy permission is required. Fails rather than returning a partial total when a page cannot be read.")
             .ro()
             .cmd("file.word_count")

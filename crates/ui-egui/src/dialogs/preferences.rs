@@ -550,6 +550,13 @@ pub(crate) fn preferences_body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tok
     });
     ui.add_space(12.0);
 
+    // Card 4b: the colour tray every colour button opens
+    let title_tray = tl!("Colour tray");
+    preference_card(ui, t, title_tray, Some("swatch-book"), &mut ctx, |ui, ctx| {
+        card_colour_tray(ui, app, t, ctx);
+    });
+    ui.add_space(12.0);
+
     // Card 5: Fill & Sign
     let title5 = tl!("Fill & Sign");
     preference_card(ui, t, title5, Some("pen-tool"), &mut ctx, |ui, ctx| {
@@ -907,6 +914,74 @@ fn card_identity(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &mut
     ctx.checkbox(ui, &mut app.comment_prefs.hide_empty_highlight_hover, tl!("Hide hover previews for highlights without comment text"), t);
 }
 
+/// Content for the Colour tray card: the colours every swatch grid offers, in every document.
+/// A swatch is selected by clicking it; the picker below changes it, and the buttons move,
+/// remove, add and reset (1 to 20 colours, which [`ColourPalette`] enforces too).
+fn card_colour_tray(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &mut PrefSearchContext) {
+    use crate::comments::ColourPalette;
+    ctx.label_secondary(ui, tl!("The colours offered by the colour buttons in every document (up to 20)."), t);
+    ui.add_space(6.0);
+    let selected_id = egui::Id::unique("pdfcraft-preferences-colour-tray-selected");
+    let len = app.colour_tray.colours().len();
+    let mut selected = ui.data(|d| d.get_temp::<Option<usize>>(selected_id)).flatten().filter(|i| *i < len);
+    egui::Grid::new("pdfcraft-preferences-colour-tray").spacing(vec2(6.0, 6.0)).show(ui, |ui| {
+        for (i, c) in app.colour_tray.colours().iter().enumerate() {
+            let on = selected == Some(i);
+            // Named apart from the other cards' swatches ("Blue" is an underline colour too).
+            let name = ColourPalette::name(c);
+            if tray_swatch(ui, *c, on, &format!("{}: {name}", tl!("Colour tray")), &name).clicked() {
+                selected = if on { None } else { Some(i) };
+            }
+            if i % 5 == 4 {
+                ui.end_row();
+            }
+        }
+    });
+    ui.add_space(6.0);
+    if let Some(i) = selected
+        && let Some(c) = app.colour_tray.colours().get(i).copied()
+    {
+        let mut value = crate::comments::color32(c);
+        if egui::widgets::color_picker::color_picker_color32(ui, &mut value, egui::widgets::color_picker::Alpha::Opaque) {
+            // A colour already elsewhere in the tray is refused: the swatch keeps its own.
+            app.colour_tray.set(i, [value.r(), value.g(), value.b()].map(|v| f64::from(v) / 255.0));
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        let at = selected.unwrap_or(usize::MAX);
+        if ui.add_enabled(selected.is_some_and(|i| i > 0), egui::Button::new(tl!("Move left"))).clicked() && app.colour_tray.move_left(at) {
+            selected = Some(at.saturating_sub(1));
+        }
+        if ui.add_enabled(selected.is_some_and(|i| i + 1 < len), egui::Button::new(tl!("Move right"))).clicked() && app.colour_tray.move_right(at) {
+            selected = Some(at.saturating_add(1));
+        }
+        if ui.add_enabled(selected.is_some() && len > 1, egui::Button::new(tl!("Remove colour"))).clicked() && app.colour_tray.remove(at) {
+            selected = None;
+        }
+        let add = ui.add_enabled(!app.colour_tray.is_full(), egui::Button::new(tl!("Add colour")));
+        if add.on_disabled_hover_text(tl!("The colour tray holds up to 20 colours.")).clicked() {
+            selected = app.colour_tray.add_new().or(selected);
+        }
+        if ui.add_enabled(!app.colour_tray.is_default(), egui::Button::new(tl!("Reset tray to defaults"))).clicked() {
+            app.colour_tray = ColourPalette::default();
+            selected = None;
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(selected_id, selected));
+}
+
+/// One round swatch of the Colour tray card; `on` rings it as the selected one.
+fn tray_swatch(ui: &mut egui::Ui, c: [f64; 3], on: bool, label: &str, name: &str) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
+    ui.painter().circle_filled(r.center(), 10.0, crate::comments::color32(c));
+    ui.painter().circle_stroke(r.center(), 10.0, Stroke::new(1.0, Color32::from_black_alpha(60)));
+    if on || resp.hovered() {
+        ui.painter().circle_stroke(r.center(), 12.5, Stroke::new(2.0, ui.visuals().selection.stroke.color));
+    }
+    resp.on_hover_text(name)
+}
+
 /// Content for Card 5: Fill & Sign
 fn card_fill_and_sign(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &mut PrefSearchContext) {
     ctx.checkbox(ui, &mut app.flatten_fill_sign_on_save, tl!("Flatten Fill & Sign when saving"), t);
@@ -988,6 +1063,8 @@ fn card_ai(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &mut PrefS
         field(ui, ctx, tl!("Program"), &mut app.ai.provider.program, tl!("Leave empty to find it on PATH"));
     }
     field(ui, ctx, tl!("Answer language"), &mut app.ai.language, "English");
+    ai_voice_rows(ui, app, ctx, t);
+    ai_underline_rows(ui, app, ctx, t);
     let saved = app.ai_cache.len();
     ui.horizontal(|ui| {
         ui.add_space(AI_LABEL_WIDTH);
@@ -1003,6 +1080,212 @@ fn card_ai(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ctx: &mut PrefS
         };
         ctx.label(ui, &count, theme::regular(13.0), t.text_muted);
     });
+    ai_ask_rows(ui, app, ctx, t);
+}
+
+/// Preferences ▸ AI ▸ Ask: the notice before sending a document, and the saved conversations.
+fn ai_ask_rows(ui: &mut egui::Ui, app: &mut PdfCraftApp, ctx: &mut PrefSearchContext, t: &Tokens) {
+    ui.add_space(AI_ROW_GAP * 2.0);
+    ctx.label(ui, tl!("Ask"), theme::semibold(14.0), t.text);
+    ui.add_space(AI_ROW_GAP);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let mut on = app.ai.ask_notice;
+        let label = tl!("Show a notice before sending a document");
+        if crate::hotbar::toggle_switch(ui, &mut on, label, t).changed() {
+            app.ai.ask_notice = on;
+        }
+        ctx.label(ui, label, theme::regular(14.0), t.text);
+    });
+    ui.horizontal(|ui| {
+        ui.add_space(AI_LABEL_WIDTH);
+        ctx.label(ui, tl!("Once per document each session, with its size"), theme::regular(12.0), t.text_muted);
+    });
+    ui.add_space(AI_ROW_GAP);
+    let n = app.ask_saved_count();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        ctx.label(ui, tl!("Saved conversations"), theme::regular(14.0), t.text);
+        let count = crate::i18n::trn(crate::i18n::current(), n as u64, "{n} document", "{n} documents");
+        ctx.label(ui, &count, theme::regular(13.0), t.text_muted);
+        if ui.add_enabled(n > 0, egui::Button::new(tl!("Delete all Ask conversations"))).clicked() {
+            app.ask_delete_all_confirm = true;
+        }
+    });
+    if app.ask_delete_all_confirm {
+        let mut answer = None;
+        let modal = crate::widgets::show_modal(ui.ctx(), "ask-delete-all", |ui| {
+            ui.label(egui::RichText::new(tl!("Delete all Ask conversations?")).font(theme::semibold(15.0)).color(t.text));
+            ui.label(
+                egui::RichText::new(tl!(
+                    "Deletes every saved question and answer. Copies kept by Claude Code or Codex in their own history aren't touched."
+                ))
+                .font(theme::regular(13.0))
+                .color(t.text_muted),
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if widgets::pill_button(ui, tl!("Delete all"), true).clicked() {
+                    answer = Some(true);
+                }
+                if widgets::pill_button(ui, tl!("Cancel"), false).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if modal.should_close() && answer.is_none() {
+            answer = Some(false);
+        }
+        if let Some(yes) = answer {
+            app.ask_delete_all_confirm = false;
+            if yes {
+                app.ask_clear_all();
+            }
+        }
+    }
+}
+
+/// Preferences ▸ AI: the voice Pronounce speaks in (Automatic or an installed voice, which is
+/// the accent), a sample of it, where to get more, and a note when the chosen one is gone.
+fn ai_voice_rows(ui: &mut egui::Ui, app: &mut PdfCraftApp, ctx: &mut PrefSearchContext, t: &Tokens) {
+    use crate::pronounce::voice_label;
+    app.pronouncer.want_voices();
+    let voices = app.pronouncer.voices();
+    let (speak_in, missing) = app.pronunciation_voice();
+    let chosen = app.ai.voice.as_deref().filter(|_| !missing).and_then(|id| voices.iter().find(|v| v.id == id));
+    let selected = chosen.map_or_else(|| tl!("Automatic").to_owned(), voice_label);
+    ai_row(ui, ctx, tl!("Pronunciation voice"), t, |ui, label| {
+        let width = ui.available_width().min(320.0);
+        let combo = craft_ui::ComboBox::from_id_salt("ai-voice").selected_text(selected).width(width).show_ui(ui, |ui| {
+            if ui.selectable_label(chosen.is_none(), tl!("Automatic")).clicked() {
+                app.ai.voice = None;
+                ui.close();
+            }
+            for voice in &voices {
+                if ui.selectable_label(chosen.is_some_and(|c| c.id == voice.id), voice_label(voice)).clicked() {
+                    app.ai.voice = Some(voice.id.clone());
+                    ui.close();
+                }
+            }
+        });
+        combo.response.labelled_by(label);
+    });
+    let busy = app.pronouncer.busy();
+    ui.horizontal(|ui| {
+        ui.add_space(AI_LABEL_WIDTH);
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let sample = ui.add_enabled_ui(!busy, |ui| widgets::pill_button(ui, tl!("Play sample"), false)).inner;
+        if sample.clicked()
+            && let Err(e) = app.pronouncer.say("Pronunciation", speak_in)
+        {
+            app.notify(format!("{}{e}", tl!("Couldn't pronounce: ")));
+        }
+        if let Some(url) = crate::pronounce::more_voices_url()
+            && ui.link(tl!("Get more voices…")).clicked()
+        {
+            app.open_url(url);
+        }
+    });
+    if missing {
+        ui.horizontal(|ui| {
+            ui.add_space(AI_LABEL_WIDTH);
+            ctx.label(ui, tl!("The chosen voice is no longer installed; using Automatic."), theme::regular(12.0), t.text_muted);
+        });
+    }
+    // The sample ends, or the voice list arrives, on the speech worker: look again while either
+    // can still happen, and not forever on a machine that has no voices.
+    let now = ui.input(|i| i.time);
+    let since = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(egui::Id::unique("ai-voices-asked"), || now));
+    let failed = app.pronouncer.last_error().is_some();
+    let waiting = crate::pronounce::waiting_for_voices(voices.is_empty(), !app.pronouncer.unavailable(), failed, now - since);
+    if busy || waiting {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    ui.add_space(AI_ROW_GAP);
+}
+
+/// The underline colours offered, named, then Custom….
+const UNDERLINE_SWATCHES: [(&str, [u8; 3]); 5] = [
+    ("Blue", [0x1B, 0x63, 0xE0]),
+    ("Green", [0x1E, 0x9E, 0x6A]),
+    ("Orange", [0xD9, 0x48, 0x0F]),
+    ("Purple", [0x9C, 0x36, 0xB5]),
+    ("Yellow", [0xE8, 0xB1, 0x0C]),
+];
+
+/// Preferences ▸ AI: underlining defined words, the underline's look (colour, style, thickness,
+/// shown on a sample word) and whether it is saved in the PDF.
+fn ai_underline_rows(ui: &mut egui::Ui, app: &mut PdfCraftApp, ctx: &mut PrefSearchContext, t: &Tokens) {
+    let mut u = app.ai.underline;
+    let switch = |ui: &mut egui::Ui, ctx: &mut PrefSearchContext, on: &mut bool, label: &str, hint: &str| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            crate::hotbar::toggle_switch(ui, on, label, t);
+            ctx.label(ui, label, theme::regular(14.0), t.text);
+        });
+        ai_hint(ui, ctx, hint, t);
+        ui.add_space(AI_ROW_GAP);
+    };
+    switch(ui, ctx, &mut u.on, tl!("Underline defined words"), tl!("Every place a defined word appears"));
+    if u.on {
+        ai_row(ui, ctx, tl!("Underline look"), t, |ui, _| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (name, rgb) in UNDERLINE_SWATCHES {
+                let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), egui::Sense::click());
+                let chosen = u.color == rgb;
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, chosen, tl!(name)));
+                let [r, g, b] = rgb;
+                ui.painter().circle_filled(rect.center(), 9.0, egui::Color32::from_rgb(r, g, b));
+                if chosen || resp.hovered() {
+                    ui.painter().circle_stroke(rect.center(), 11.0, egui::Stroke::new(1.5, if chosen { t.text } else { t.border }));
+                }
+                if crate::theme::hand(resp).on_hover_text(tl!(name)).clicked() {
+                    u.color = rgb;
+                }
+            }
+            let custom = !UNDERLINE_SWATCHES.iter().any(|(_, c)| *c == u.color);
+            let picker = egui::color_picker::color_edit_button_srgb(ui, &mut u.color);
+            picker.widget_info(|| egui::WidgetInfo::selected(egui::Role::ColorWell, true, custom, tl!("Custom…")));
+            picker.on_hover_text(tl!("Custom…"));
+        });
+        ai_row(ui, ctx, tl!("Style"), t, |ui, label| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let styles = [(false, tl!("Solid")), (true, tl!("Wavy"))];
+            let current = if u.wavy { tl!("Wavy") } else { tl!("Solid") };
+            let combo = craft_ui::ComboBox::from_id_salt("ai-underline-style").selected_text(current).width(110.0).show_ui(ui, |ui| {
+                for (wavy, name) in styles {
+                    if ui.selectable_label(u.wavy == wavy, name).clicked() {
+                        u.wavy = wavy;
+                        ui.close();
+                    }
+                }
+            });
+            combo.response.labelled_by(label);
+            ui.add_space(8.0);
+            let thickness = ui.label(RichText::new(tl!("Thickness")).font(theme::regular(14.0)).color(t.text)).id;
+            let current = if u.medium { tl!("Medium") } else { tl!("Thin") };
+            let combo = craft_ui::ComboBox::from_id_salt("ai-underline-width").selected_text(current).width(110.0).show_ui(ui, |ui| {
+                for (medium, name) in [(false, tl!("Thin")), (true, tl!("Medium"))] {
+                    if ui.selectable_label(u.medium == medium, name).clicked() {
+                        u.medium = medium;
+                        ui.close();
+                    }
+                }
+            });
+            combo.response.labelled_by(thickness);
+            // The look, on a sample word.
+            ui.add_space(8.0);
+            let sample = ui.label(egui::RichText::new("Foucault").font(theme::regular(14.0)).color(t.text));
+            let [r, g, b] = u.color;
+            let look = u.look();
+            let stroke = egui::Stroke::new(look.width, egui::Color32::from_rgb(r, g, b));
+            crate::defined_words::underline(ui.painter(), sample.rect.x_range(), sample.rect.bottom() + 1.0, stroke, u.wavy, 1.0);
+        });
+    }
+    switch(ui, ctx, &mut u.save, tl!("Save underlines in the PDF"), tl!("Written as Underline annotations on Ctrl+S"));
+    if u != app.ai.underline {
+        app.set_underline_prefs(u);
+    }
 }
 
 /// Preferences ▸ AI: the label column, the gap between rows and the controls' height.
@@ -1073,8 +1356,7 @@ fn ai_model_row(ui: &mut egui::Ui, app: &mut PdfCraftApp, ctx: &mut PrefSearchCo
     let kind = app.ai.provider.kind;
     let choices: Vec<ModelChoice> = if kind == ProviderKind::Codex {
         let listed = app.codex_models.get_or_insert_with(pdfcraft_ai::codex_models).clone();
-        let default =
-            ModelChoice { id: String::new(), label: tl!("Codex default").to_owned(), note: tl!("The model in Codex's own settings").to_owned() };
+        let default = ModelChoice::new("", tl!("Codex default"), tl!("The model in Codex's own settings"));
         std::iter::once(default).chain(listed).collect()
     } else {
         pdfcraft_ai::claude_models()

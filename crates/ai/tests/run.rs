@@ -76,6 +76,25 @@ fn huge_output_is_capped() {
 }
 
 #[test]
+fn define_returns_the_respelling_fresh_and_cached() {
+    use pdfcraft_ai::{Cache, ProviderConfig, ProviderKind, Request, define};
+    use std::sync::Mutex;
+    let dir = tempfile::tempdir().unwrap();
+    let answer = dir.path().join("answer.txt");
+    std::fs::write(&answer, "Say: *fu*\u{b7}koh\nA French philosopher.\n").unwrap();
+    let custom = if cfg!(windows) { format!("cmd /C type \"{}\"", answer.display()) } else { format!("cat \"{}\"", answer.display()) };
+    let cfg = ProviderConfig { kind: ProviderKind::Custom, custom, ..ProviderConfig::default() };
+    let req = Request { word: "Foucault".into(), sentence: "Foucault wrote it.".into(), language: "English".into() };
+    let cache = Mutex::new(Cache::default());
+    for cached in [false, true] {
+        let d = define(&req, &cfg, Some(&cache), &AtomicBool::new(false)).unwrap();
+        assert_eq!(d.cached, cached);
+        assert_eq!(d.text, "A French philosopher.");
+        assert_eq!(d.respelling.map(|r| r.text()), Some("fu\u{b7}koh".to_owned()));
+    }
+}
+
+#[test]
 fn define_uses_cache_on_second_call() {
     use pdfcraft_ai::{Cache, ProviderConfig, ProviderKind, Request, define};
     use std::sync::Mutex;

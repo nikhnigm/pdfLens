@@ -79,6 +79,7 @@ const PANELS: &[(RightPanel, &str, &str)] = &[
     (RightPanel::Tags, "tags", "Tags"),
     (RightPanel::Search, "search", "Search"),
     (RightPanel::Compare, "compare", "Compare"),
+    (RightPanel::Ask, "ask", "Ask"),
 ];
 
 /// The English titles of the menus and submenus, for the bar's mnemonics in languages whose
@@ -156,6 +157,7 @@ const EDIT: &[&str] = &[
     "edit.snapshot",
     // Bring your own model: off until turned on in Preferences.
     "ai.define",
+    "ask.toggle",
     SEP,
     "edit.attach",
     "form.clear",

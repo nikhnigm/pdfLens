@@ -1,0 +1,9 @@
+{"type":"system","subtype":"init","cwd":"C:\\tmp","session_id":"00000000-0000-0000-0000-000000000000","tools":[],"mcp_servers":[],"model":"claude-haiku","permissionMode":"default","slash_commands":[],"apiKeySource":"none","output_style":"default","uuid":"u1"}
+{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","type":"message","role":"assistant","content":[]}},"session_id":"00000000-0000-0000-0000-000000000000","uuid":"u2"}
+{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}},"session_id":"00000000-0000-0000-0000-000000000000","uuid":"u3"}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"o"}},"session_id":"00000000-0000-0000-0000-000000000000","uuid":"u4"}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"k"}},"session_id":"00000000-0000-0000-0000-000000000000","uuid":"u5"}
+{"type":"assistant","message":{"id":"m1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}]},"session_id":"00000000-0000-0000-0000-000000000000","uuid":"u6"}
+{"type":"stream_event","event":{"type":"content_block_stop","index":0},"session_id":"00000000-0000-0000-0000-000000000000","uuid":"u7"}
+{"type":"stream_event","event":{"type":"message_stop"},"session_id":"00000000-0000-0000-0000-000000000000","uuid":"u8"}
+{"type":"result","subtype":"success","is_error":false,"duration_ms":900,"num_turns":1,"result":"ok","session_id":"00000000-0000-0000-0000-000000000000","uuid":"u9"}

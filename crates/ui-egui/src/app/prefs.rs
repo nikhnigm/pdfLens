@@ -97,6 +97,7 @@ impl PdfCraftApp {
             "reopen_last_session": self.reopen_last_session,
             "restore_last_view": self.restore_last_view,
             "last_views": self.last_views_to_save(),
+            "defined_words": self.defined_lists.to_json(),
             // Kept only while the preference is on.
             "last_session": self.reopen_last_session.then(|| self.session_to_save()),
             "reload_changed_files": self.reload_changed_files,
@@ -177,6 +178,11 @@ impl PdfCraftApp {
         v["pinned_tools"] = serde_json::json!(self.pinned_tools);
         // Set outside json! above, which is at serde_json's macro recursion limit.
         v["hide_empty_highlight_hover"] = serde_json::Value::Bool(self.comment_prefs.hide_empty_highlight_hover);
+        // Only a changed colour tray is written, so a later default reaches people who never
+        // changed theirs.
+        if !self.colour_tray.is_default() {
+            v["colour_tray"] = self.colour_tray.to_json();
+        }
         // The Print dialog's own paper sizes (print.page-setup).
         v["print_custom_papers"] = serde_json::json!(self.print_draft.custom_papers);
         v["show_page_edge_shadows"] = self.show_page_edge_shadows.into();
@@ -262,6 +268,7 @@ impl PdfCraftApp {
             self.restore_last_view = on;
         }
         self.restore_last_views(&v["last_views"]);
+        self.defined_lists = crate::persist::defined_words::SavedLists::from_json(&v["defined_words"]);
         self.last_session = last_session::LastSession::from_json(&v["last_session"]);
         if let Some(on) = v["system_title_bar"].as_bool() {
             self.system_title_bar = on;
@@ -490,6 +497,11 @@ impl PdfCraftApp {
 
     /// The author and per-tool comment styles.
     fn restore_comment_prefs(&mut self, v: &serde_json::Value) {
+        // The colour tray: anything unusable in it is skipped, and nothing usable gives the
+        // default set, so the tray is never empty.
+        if let Some(tray) = v.get("colour_tray") {
+            self.colour_tray = crate::comments::ColourPalette::from_json(tray);
+        }
         // Per-tool comment styles (#340): each field goes through its clamping setter, so a
         // malformed or hostile entry is clamped or ignored rather than trusted.
         if let Some(styles) = v["comment_styles"].as_array() {

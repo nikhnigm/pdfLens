@@ -14789,6 +14789,8 @@ fn ai_models_lists_what_preferences_offers() {
     let ids: Vec<&str> = claude["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["haiku", "sonnet", "opus"]);
     assert_eq!(claude["default"], "haiku");
+    assert_eq!(claude["models"][1]["efforts"][0], "low", "sonnet has reasoning levels");
+    assert_eq!(claude["models"][0]["efforts"].as_array().map(Vec::len), Some(0), "haiku has none");
     // Codex's list is whatever its own cache on this machine holds; empty without one.
     let codex = ok(&mut a, "ai_models", json!({ "provider": "codex" }));
     assert!(codex["models"].is_array());
