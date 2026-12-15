@@ -4,7 +4,8 @@
 use super::error::{Result, ToolError, failed};
 use super::json::Args;
 use super::{Automation, Value, json};
-use pdfcraft_ai::ask::{DocText, Role, Turn, estimate_tokens, one_shot};
+use pdfcraft_ai::ask::{DocText, Role, Turn, doc_tokens, estimate_tokens, one_shot};
+use pdfcraft_ai::page_search::{PageRequest, page_runs, pick_pages, where_lines};
 use pdfcraft_ai::{ProviderConfig, ProviderKind, Request, define, is_definable};
 use std::sync::atomic::AtomicBool;
 
@@ -50,8 +51,9 @@ impl Automation {
         Ok(json!({ "models": models, "default": default }))
     }
     /// Asks the chosen provider `question` about the document, in one run (the app keeps a
-    /// session; a headless run doesn't). Pages that don't fit under [`ASK_LIMIT`] are left out,
-    /// first ones first kept, and `partial` says so.
+    /// session; a headless run doesn't). A document over [`ASK_LIMIT`] sends the pages the question
+    /// names and those matching its words, then its first pages while they fit, and `partial`
+    /// says so.
     pub(crate) fn ask(&self, a: &Args) -> Result<Value> {
         let question = a.str("question")?.trim();
         if question.is_empty() {
@@ -64,25 +66,10 @@ impl Automation {
             None => (0..doc.info.pages.len()).collect(),
         };
         let mut ex = pdfcraft_engine::export::Exporter::new(doc);
-        let mut text = DocText::default();
-        let (mut partial, mut tokens) = (false, 0usize);
-        for p in pages {
-            let page = ex.text(p).unwrap_or_default();
-            tokens = tokens.saturating_add(estimate_tokens(&page));
-            if tokens > ASK_LIMIT && !text.pages.is_empty() {
-                partial = true;
-                break;
-            }
-            text.pages.push((p, page));
-        }
+        let all = DocText { pages: pages.into_iter().map(|p| (p, ex.text(p).unwrap_or_default())).collect() };
+        let partial = doc_tokens(&all) > ASK_LIMIT;
+        let (text, note) = if partial { too_large(&all, question) } else { (all, None) };
         let read: Vec<usize> = text.pages.iter().map(|(p, _)| p.saturating_add(1)).collect();
-        let note = partial.then(|| {
-            format!(
-                "The document is too large to send whole; only pages {}–{} were read.",
-                read.first().copied().unwrap_or(1),
-                read.last().copied().unwrap_or(1)
-            )
-        });
         let turn = Turn { role: Role::User, text: question.to_owned(), quote: None };
         let prompt = one_shot(&text, note.as_deref(), &[], &turn);
         let answer = ask_provider(&cfg, &prompt)?;
@@ -92,6 +79,36 @@ impl Automation {
 
 /// The most of a document `ask` sends, in estimated tokens.
 const ASK_LIMIT: usize = 150_000;
+
+/// What `ask` sends of a document over [`ASK_LIMIT`]: the pages `question` names and those
+/// matching its words, then the first pages while they fit (at least one page), with the note
+/// telling the model so.
+fn too_large(all: &DocText, question: &str) -> (DocText, Option<String>) {
+    let req = PageRequest { question, quote: None, quote_page: None, current: None, have: &[], budget: ASK_LIMIT };
+    let pick = pick_pages(all, &req);
+    let mut chosen: std::collections::BTreeSet<usize> = pick.pages.into_iter().collect();
+    let mut used = all.pages.iter().filter(|(p, _)| chosen.contains(p)).map(|(_, t)| estimate_tokens(t)).fold(0, usize::saturating_add);
+    for (p, t) in &all.pages {
+        let cost = estimate_tokens(t);
+        if chosen.contains(p) {
+            continue;
+        }
+        if used.saturating_add(cost) > ASK_LIMIT && !chosen.is_empty() {
+            break;
+        }
+        used = used.saturating_add(cost);
+        chosen.insert(*p);
+    }
+    let chosen: Vec<usize> = chosen.into_iter().collect();
+    let text = DocText { pages: all.pages.iter().filter(|(p, _)| chosen.binary_search(p).is_ok()).cloned().collect() };
+    let note = format!(
+        "The document is too large to send whole: these are its pages {} of {}.\n{}",
+        page_runs(&chosen),
+        all.pages.len(),
+        where_lines(&pick.hits)
+    );
+    (text, Some(note.trim_end().to_owned()))
+}
 
 /// The provider an `ask` or `ai_define` call names.
 fn provider_config(a: &Args) -> Result<ProviderConfig> {

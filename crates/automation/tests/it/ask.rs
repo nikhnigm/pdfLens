@@ -25,10 +25,29 @@ fn echo() -> &'static str {
 }
 
 fn setup(pages: &[&str]) -> (Automation, u64, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("pdfcraft-automation-ask-{}-{}", std::process::id(), pages.len()));
+    setup_pdf(text_pdf(pages), pages.len())
+}
+
+/// A PDF of `n` pages whose page `i` shows `lines(i)`, one under another in small type.
+fn lined_pdf(n: usize, lines: impl Fn(usize) -> Vec<String>) -> Vec<u8> {
+    let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect();
+    let mut p = pdfcraft_testkit::Pdf::new()
+        .obj("<< /Type /Catalog /Pages 2 0 R >>")
+        .obj(format!("<< /Type /Pages /Kids [{}] /Count {n} /MediaBox [0 0 300 300] >>", kids.join(" ")))
+        .obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+    for i in 0..n {
+        let shown: Vec<String> = lines(i).iter().map(|l| format!("({l}) Tj T*")).collect();
+        p = p.obj(format!("<< /Type /Page /Parent 2 0 R /Contents {} 0 R /Resources << /Font << /F1 3 0 R >> >> >>", 5 + 2 * i));
+        p = p.stream("", format!("BT /F1 4 Tf 5 TL 5 295 Td {} ET", shown.join(" ")));
+    }
+    p.build()
+}
+
+fn setup_pdf(pdf: Vec<u8>, n: usize) -> (Automation, u64, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("pdfcraft-automation-ask-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("doc.pdf"), text_pdf(pages)).unwrap();
+    std::fs::write(dir.join("doc.pdf"), pdf).unwrap();
     let mut a = Automation::new().with_root(&dir).unwrap();
     let doc = call(&mut a, "doc_open", json!({"path": "doc.pdf"})).unwrap()["doc"].as_u64().unwrap();
     (a, doc, dir)
@@ -58,6 +77,24 @@ fn ask_pages_limits_what_is_read() {
     let r = call(&mut a, "ask", json!({"doc": doc, "question": "q", "pages": [2], "provider": "custom", "command": echo()})).unwrap();
     assert_eq!(r["pages_read"], json!([2]));
     assert!(!r["answer"].as_str().unwrap().contains("<page n=\"1\">"));
+}
+
+#[test]
+fn ask_too_large_sends_pages_matching_the_question() {
+    // 320 pages of about 2,000 characters: over the 150,000-token limit, so not every page goes.
+    let pdf = lined_pdf(320, |i| {
+        let mut lines = vec!["Words about the weather and the sea.".to_owned(); 54];
+        if i == 319 {
+            lines[0] = "Anil was her brother.".to_owned();
+        }
+        lines
+    });
+    let (mut a, doc, _dir) = setup_pdf(pdf, 320);
+    let r = call(&mut a, "ask", json!({"doc": doc, "question": "Who is Anil?", "provider": "custom", "command": echo()})).unwrap();
+    assert_eq!(r["partial"], true);
+    let read: Vec<u64> = r["pages_read"].as_array().unwrap().iter().filter_map(Value::as_u64).collect();
+    assert!(read.contains(&320), "the page naming Anil: {read:?}");
+    assert!(read.contains(&1), "then the first pages: {read:?}");
 }
 
 #[test]
