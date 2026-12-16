@@ -8,6 +8,22 @@
   <a href="https://github.com/nikhnigm/pdfLens/issues">Report a problem</a>
 </p>
 
+![Define any word, in place. A card over the page gives the meaning and how to say it.](docs/images/launch-define.png)
+
+**Define.** Select a word and press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>
+(<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> on a Mac). A card gives the meaning that fits the
+sentence and how to say it; **Pronounce** reads it aloud. The word stays underlined wherever it
+appears.
+
+![Ask the document. A chat panel beside the page answers with links to the pages it cites.](docs/images/launch-ask.png)
+
+**Ask.** Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> and chat about the open document.
+Answers link to the pages they cite, and each question sends only the pages it needs.
+
+Both use an AI program you already have (Claude Code, Codex or a custom command, in
+**Preferences ▸ AI**), which may send what you ask to an online model. PdfLens itself makes no
+network requests for this.
+
 ## Install
 
 Downloads are on the [latest release](https://github.com/nikhnigm/pdfLens/releases/latest).
@@ -30,23 +46,7 @@ Optionally, check a download against `SHA256SUMS.txt` there.
 3. If macOS instead says PdfLens **is damaged**, run this once in Terminal, then open it again:
    `xattr -dr com.apple.quarantine /Applications/PdfLens.app`
 
-## What PdfLens adds
-
-![Define any word, in place. A card over the page gives the meaning and how to say it.](docs/images/launch-define.png)
-
-**Define.** Select a word and press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>
-(<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> on a Mac). A card gives the meaning that fits the
-sentence and how to say it; **Pronounce** reads it aloud. The word stays underlined wherever it
-appears.
-
-![Ask the document. A chat panel beside the page answers with links to the pages it cites.](docs/images/launch-ask.png)
-
-**Ask.** Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> and chat about the open document.
-Answers link to the pages they cite, and each question sends only the pages it needs.
-
-Both use an AI program you already have (Claude Code, Codex or a custom command, in
-**Preferences ▸ AI**), which may send what you ask to an online model. PdfLens itself makes no
-network requests for this.
+## Good to know
 
 ### Updates
 
