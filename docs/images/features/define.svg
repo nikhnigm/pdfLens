@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="Define: a selected word on a page with a small card explaining it and a speaker to hear it">
+  <rect width="800" height="450" rx="28" fill="#f3f0ea"/>
+  <rect x="92" y="58" width="360" height="334" rx="14" fill="#fffdf9" stroke="#e3ddd2" stroke-width="2"/>
+  <g fill="#d9d3c9">
+    <rect x="128" y="100" width="250" height="12" rx="6"/>
+    <rect x="128" y="134" width="288" height="12" rx="6"/>
+    <rect x="128" y="168" width="92" height="12" rx="6"/>
+    <rect x="300" y="168" width="116" height="12" rx="6"/>
+    <rect x="128" y="202" width="270" height="12" rx="6"/>
+    <rect x="128" y="236" width="288" height="12" rx="6"/>
+    <rect x="128" y="270" width="210" height="12" rx="6"/>
+    <rect x="128" y="304" width="262" height="12" rx="6"/>
+    <rect x="128" y="338" width="180" height="12" rx="6"/>
+  </g>
+  <rect x="228" y="160" width="64" height="28" rx="6" fill="#c9340f" opacity="0.16"/>
+  <rect x="234" y="168" width="52" height="12" rx="6" fill="#c9340f"/>
+  <path d="M260 196 L 300 236" stroke="#c9340f" stroke-width="2.5" stroke-dasharray="2 6" stroke-linecap="round"/>
+  <g transform="translate(300 222)">
+    <rect width="392" height="150" rx="18" fill="#2b2724"/>
+    <rect x="28" y="30" width="118" height="16" rx="8" fill="#fffdf9"/>
+    <rect x="156" y="34" width="70" height="9" rx="4.5" fill="#8f877c"/>
+    <rect x="28" y="70" width="300" height="10" rx="5" fill="#bdb5a9"/>
+    <rect x="28" y="94" width="244" height="10" rx="5" fill="#bdb5a9"/>
+    <circle cx="346" cy="38" r="22" fill="#c9340f"/>
+    <path d="M336 33 h6 l8 -7 v24 l-8 -7 h-6 z" fill="#fffdf9"/>
+    <path d="M355 31 q5 7 0 14" stroke="#fffdf9" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+  </g>
+</svg>

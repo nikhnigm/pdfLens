@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="Defined words: every place a defined word appears is underlined, with a list to jump between them">
+  <rect width="800" height="450" rx="28" fill="#f3f0ea"/>
+  <rect x="80" y="58" width="400" height="334" rx="14" fill="#fffdf9" stroke="#e3ddd2" stroke-width="2"/>
+  <g fill="#d9d3c9">
+    <rect x="116" y="100" width="70" height="12" rx="6"/><rect x="262" y="100" width="180" height="12" rx="6"/>
+    <rect x="116" y="140" width="320" height="12" rx="6"/>
+    <rect x="116" y="180" width="150" height="12" rx="6"/><rect x="342" y="180" width="100" height="12" rx="6"/>
+    <rect x="116" y="220" width="300" height="12" rx="6"/>
+    <rect x="116" y="260" width="40" height="12" rx="6"/><rect x="232" y="260" width="210" height="12" rx="6"/>
+    <rect x="116" y="300" width="326" height="12" rx="6"/>
+    <rect x="116" y="340" width="240" height="12" rx="6"/>
+  </g>
+  <g fill="#2b2724">
+    <rect x="196" y="100" width="56" height="12" rx="6"/>
+    <rect x="276" y="180" width="56" height="12" rx="6"/>
+    <rect x="166" y="260" width="56" height="12" rx="6"/>
+  </g>
+  <g stroke="#c9340f" stroke-width="3" fill="none" stroke-linecap="round">
+    <path d="M196 122 q7 -6 14 0 t14 0 t14 0 t14 0"/>
+    <path d="M276 202 q7 -6 14 0 t14 0 t14 0 t14 0"/>
+    <path d="M166 282 q7 -6 14 0 t14 0 t14 0 t14 0"/>
+  </g>
+  <g transform="translate(520 98)">
+    <rect width="208" height="254" rx="18" fill="#2b2724"/>
+    <g fill="#fffdf9"><rect x="24" y="30" width="96" height="14" rx="7"/></g>
+    <g>
+      <rect x="16" y="70" width="176" height="44" rx="10" fill="#c9340f"/>
+      <rect x="32" y="86" width="72" height="12" rx="6" fill="#fffdf9"/>
+      <circle cx="168" cy="92" r="10" fill="#fffdf9" opacity="0.9"/>
+    </g>
+    <g fill="#8f877c">
+      <rect x="32" y="138" width="90" height="12" rx="6"/><circle cx="168" cy="144" r="10" fill="#4a443e"/>
+      <rect x="32" y="180" width="60" height="12" rx="6"/><circle cx="168" cy="186" r="10" fill="#4a443e"/>
+      <rect x="32" y="222" width="80" height="12" rx="6" fill="#5e574f"/>
+    </g>
+  </g>
+</svg>

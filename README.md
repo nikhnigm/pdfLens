@@ -32,15 +32,60 @@ Optionally, check a download against `SHA256SUMS.txt` there.
 
 ## What PdfLens adds
 
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/features/define.svg" alt="Define and pronounce a word"></td>
+    <td width="50%"><img src="docs/images/features/underlines.svg" alt="Defined words underlined"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Define</b> a word and hear it said</td>
+    <td align="center"><b>Defined words</b> underlined everywhere</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/features/ask.svg" alt="Ask about the document"></td>
+    <td><img src="docs/images/features/colour-tray.svg" alt="Your own colour tray"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Ask</b> about the document</td>
+    <td align="center">Your own <b>colour tray</b></td>
+  </tr>
+</table>
+
+The AI features use a program you already have: pick Claude Code, Codex or a custom command in
+**Preferences ▸ AI**. What you ask goes to that program, which may send it to an online model;
+PdfLens itself makes no network requests for this.
+
 ### Define a word
 
-1. Turn it on in **Preferences ▸ AI** and pick Claude Code, Codex or a custom command.
-2. Select up to three words and press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>
-   (<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> on a Mac), or click **Define** on the selection bar.
+Select up to three words and press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>
+(<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> on a Mac), or click **Define** on the selection bar.
+A draggable card gives a one-line meaning that fits the sentence and how to say the word.
+**Pronounce** reads it aloud in a voice installed on your computer.
 
-A draggable popup shows a one-line meaning that fits the sentence. The words and their sentence go
-to the program you picked, which may send them to an online model; PdfLens itself makes no network
-requests for this.
+<img src="docs/images/pdflens-define.png" alt="The Define card over a page, with the word underlined where it appears">
+
+### Defined words
+
+Every word you define is underlined wherever it appears. **Defined words** (the book button next
+to search) lists them: jump to one, remove one, or undo. Underlines can be saved in the PDF as
+annotations; colour and style are in **Preferences ▸ AI**.
+
+### Ask
+
+Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> (<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>)
+to chat about the open document. Answers link to the pages they cite. In a long document each
+question sends only the pages it needs. Before the first question about a document, PdfLens
+says how much text it will send.
+
+<img src="docs/images/pdflens-ask.png" alt="The Ask panel beside a page, answering a question about it">
+
+### Colour tray
+
+Choose the colours every colour button offers, in every document: **Preferences ▸ Colour tray**
+adds, edits, reorders and removes them (up to 20), and resets to the defaults. In the colour
+picker, **Save to tray** keeps a colour you mixed.
+
+<img src="docs/images/pdflens-colour-tray.png" alt="Preferences, Colour tray card with eight colours">
 
 ### Updates
 
