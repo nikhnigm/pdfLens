@@ -4,7 +4,7 @@
 
 Every asset PdfCraft includes, bundles or uses to build its published material, with its author, source and licence. The policy is in [AGENTS.md](AGENTS.md) §1. The machine-readable list, with the SHA-256 of every asset, is [ATTRIBUTION.toml](ATTRIBUTION.toml). Licence texts are kept beside the assets and summarised in [NOTICE](NOTICE).
 
-## In this repository (263)
+## In this repository (258)
 
 | Asset | Title | Author | Licence | Source | Used for |
 |---|---|---|---|---|---|
@@ -264,13 +264,8 @@ Every asset PdfCraft includes, bundles or uses to build its published material, 
 | `assets/icons/move-horizontal.svg` | Lucide icon "move-horizontal" | Lucide Contributors (portions Cole Bemis, Feather) | ISC AND MIT | https://github.com/lucide-icons/lucide (npm lucide-static 1.49.0, icons/move-horizontal.svg) | UI icon, embedded via crates/ui-egui/src/icon_data.rs |
 | `docs/brand/pdflens-lockup.svg` | PdfLens logo lockup | PdfLens maintainer (nikhnigm) | MIT OR Apache-2.0 | Contributor-original; wordmark outlined from Inter SemiBold (OFL-1.1) | README header (light and dark themes) |
 | `docs/brand/pdflens-icon.svg` | PdfLens app tile | PdfLens maintainer (nikhnigm) | MIT OR Apache-2.0 | Contributor-original; wordmark outlined from Inter SemiBold (OFL-1.1) | Square logo for docs and release pages |
-| `docs/images/pdflens-define.png` | PdfLens screenshot: Define card | PdfLens maintainer (nikhnigm) | MIT OR Apache-2.0 | Contributor-original: headless render of the app with a generated demo page | README: Define. Shows only PdfLens UI, Lucide icons and a generated text page set in the bundled Inter (OFL-1.1) |
-| `docs/images/pdflens-ask.png` | PdfLens screenshot: Ask panel | PdfLens maintainer (nikhnigm) | MIT OR Apache-2.0 | Contributor-original: headless render of the app with a generated demo page | README: Ask. Shows only PdfLens UI, Lucide icons and a generated text page set in the bundled Inter (OFL-1.1) |
-| `docs/images/pdflens-colour-tray.png` | PdfLens screenshot: Colour tray settings | PdfLens maintainer (nikhnigm) | MIT OR Apache-2.0 | Contributor-original: headless render of the app with a generated demo page | README: colour tray. Shows only PdfLens UI, Lucide icons and a generated text page set in the bundled Inter (OFL-1.1) |
-| `docs/images/features/define.svg` | PdfLens feature illustration: Define | PdfLens maintainer (nikhnigm) | MIT OR Apache-2.0 | Contributor-original (hand-written SVG shapes, no text or third-party artwork) | README: feature overview |
-| `docs/images/features/underlines.svg` | PdfLens feature illustration: Defined words | PdfLens maintainer (nikhnigm) | MIT OR Apache-2.0 | Contributor-original (hand-written SVG shapes, no text or third-party artwork) | README: feature overview |
-| `docs/images/features/ask.svg` | PdfLens feature illustration: Ask | PdfLens maintainer (nikhnigm) | MIT OR Apache-2.0 | Contributor-original (hand-written SVG shapes, no text or third-party artwork) | README: feature overview |
-| `docs/images/features/colour-tray.svg` | PdfLens feature illustration: Colour tray | PdfLens maintainer (nikhnigm) | MIT OR Apache-2.0 | Contributor-original (hand-written SVG shapes, no text or third-party artwork) | README: feature overview |
+| `docs/images/launch-define.png` | PdfLens launch frame: Define | PdfLens maintainer (nikhnigm) | MIT OR Apache-2.0 | Contributor-original: headless render of the app with a generated demo page, composed into a 1920x1080 frame | README: Define. A headless render of PdfLens UI (Lucide icons, a generated text page in the bundled Inter) framed with a headline set in the bundled Inter (OFL-1.1) |
+| `docs/images/launch-ask.png` | PdfLens launch frame: Ask | PdfLens maintainer (nikhnigm) | MIT OR Apache-2.0 | Contributor-original: headless render of the app with a generated demo page, composed into a 1920x1080 frame | README: Ask. A headless render of PdfLens UI (Lucide icons, a generated text page in the bundled Inter) framed with a headline set in the bundled Inter (OFL-1.1) |
 
 ## Compiled in through dependencies (8)
 
