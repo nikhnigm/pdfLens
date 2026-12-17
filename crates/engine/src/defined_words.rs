@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use pdfcraft_annot::{Markup, NewAnnotation, Shape, Style};
 use pdfcraft_render::text::fold_case;
-use pdfcraft_render::{Annotation, DocInfo, PageInfo, PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind};
+use pdfcraft_render::{Annotation, DocInfo, PageInfo, PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind, TextGlyph};
 
 use crate::Edit;
 
@@ -68,9 +68,43 @@ pub fn tagged(annotations: &[Annotation]) -> Vec<Tagged> {
         .collect()
 }
 
-/// Glyph ranges of `phrase` on a page: whole words, any case.
+/// Glyph ranges of `phrase` on a page: whole words, any case. A footnote marker (a raised, smaller
+/// digit) glued to the word does not make it part of a longer word: "system" is found in
+/// "system\u{2076}", which a plain whole-word search rejects because the 6 has no space before it.
 pub fn find_on_page(text: &PageText, phrase: &str) -> Vec<Range<usize>> {
-    text.find_opts(phrase, false, true)
+    let strict = text.find_opts(phrase, false, true);
+    let mut found = text.find_opts(phrase, false, false);
+    found.retain(|r| strict.contains(r) || !runs_into_word(text, r));
+    found
+}
+
+/// Whether the word that the match `range` sits in goes on past its start or its end, other than
+/// into a footnote marker.
+fn runs_into_word(text: &PageText, range: &Range<usize>) -> bool {
+    let before = range.start.checked_sub(1).map(|neighbour| (neighbour, range.start));
+    let after = range.end.checked_sub(1).map(|edge| (range.end, edge));
+    [before, after].into_iter().flatten().any(|(neighbour, edge)| glued_word_glyph(text, neighbour, edge))
+}
+
+/// Whether glyph `neighbour`, next to the match's end glyph `edge`, is part of the same word: on
+/// its line with no word break between them, a letter or digit, and not a footnote marker.
+fn glued_word_glyph(text: &PageText, neighbour: usize, edge: usize) -> bool {
+    let (Some(n), Some(e)) = (text.glyphs.get(neighbour), text.glyphs.get(edge)) else { return false };
+    let same_line = text.line_of.get(neighbour).is_some_and(|l| text.line_of.get(edge) == Some(l));
+    let broken = text.space_before.get(neighbour.max(edge)).copied().unwrap_or(true);
+    same_line && !broken && n.text.chars().any(char::is_alphanumeric) && !is_footnote_marker(n, e)
+}
+
+/// Whether glyph `g` is a footnote marker beside `next_to`: digits only, drawn smaller (a raised
+/// number) or as a superscript character.
+fn is_footnote_marker(g: &TextGlyph, next_to: &TextGlyph) -> bool {
+    let em = |g: &TextGlyph| {
+        let [top, bottom] = [g.quad[0], g.quad[3]];
+        (top[0] - bottom[0]).hypot(top[1] - bottom[1])
+    };
+    let digits = !g.text.is_empty() && g.text.chars().all(char::is_numeric);
+    let superscript = g.text.chars().all(|c| matches!(c, '\u{b2}' | '\u{b3}' | '\u{b9}' | '\u{2070}'..='\u{2079}'));
+    digits && (superscript || em(g) < em(next_to) * 0.8)
 }
 
 /// Where a phrase appears: per page, one view-space rectangle per line of each match.
@@ -257,7 +291,6 @@ pub fn covered(tagged: &[Tagged], phrase: &str, page: usize, rect: [f32; 4], inf
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pdfcraft_render::TextGlyph;
 
     /// A page whose text is `s`, one 10-point-wide glyph per character; `\n` starts a line.
     fn page_text(s: &str) -> PageText {
@@ -370,6 +403,33 @@ mod tests {
         assert_eq!(find_on_page(&t, "and michel").len(), 1);
         assert_eq!(page_rects(&t, "and michel").len(), 2, "one rectangle per line");
         assert!(find_on_page(&t, "foucaul").is_empty(), "whole words only");
+    }
+
+    /// Shrink glyph `i` to a superscript: smaller em box, raised to the top of the line.
+    fn raise(t: &mut PageText, i: usize) {
+        let Some(g) = t.glyphs.get_mut(i) else { panic!("no glyph {i}") };
+        let [x0, y0, x1, _] = g.rect;
+        g.rect = [x0, y0, x1, y0 + 6.0];
+        g.quad = [[x0, y0 + 6.0], [x1, y0 + 6.0], [x1, y0], [x0, y0]];
+    }
+
+    #[test]
+    fn a_footnote_marker_next_to_the_word_does_not_hide_it() {
+        // "system6 of": the 6 is a raised, smaller glyph with no space before it.
+        let mut t = page_text("the system6 of it");
+        raise(&mut t, 9);
+        assert_eq!(find_on_page(&t, "system").len(), 1, "footnote marker after the word");
+        // "brutality,3,4and": a marker glued to the front of the next word.
+        let mut t = page_text("see 3and more");
+        raise(&mut t, 3);
+        assert_eq!(find_on_page(&t, "and").len(), 1, "footnote marker before the word");
+        // A marker the same size as the text is part of the word: "system6" is another word.
+        let t = page_text("the system6 of it");
+        assert!(find_on_page(&t, "system").is_empty());
+        // Letters still bound the word, raised or not.
+        let mut t = page_text("the systemx of it");
+        raise(&mut t, 9);
+        assert!(find_on_page(&t, "system").is_empty());
     }
 
     #[test]
